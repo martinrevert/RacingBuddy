@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  commit-lint:
+    name: Conventional Commits Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate PR title follows Conventional Commits
+        uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            refactor
+            docs
+            style
+            test
+            ci
+            chore
+            revert
+
+  build-and-test:
+    name: Build, Test & NSIS Dry-Run (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository and third-party submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Guardrail check (no forbidden third-party trademarks in src/ or tests/)
+        shell: pwsh
+        run: |
+          $matches = Get-ChildItem -Path src, tests -Recurse -File | Select-String -Pattern 'motec' -CaseSensitive:$false
+          if ($matches) {
+            Write-Error "Forbidden third-party trademark found in source files:`n$($matches -join "`n")"
+            exit 1
+          }
+
+      - name: Setup MSVC x64 Developer Environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure (Release)
+        shell: pwsh
+        run: cmake --preset windows-release
+
+      - name: Build (Release)
+        shell: pwsh
+        run: cmake --build --preset windows-release
+
+      - name: Run Unit Tests (CTest)
+        shell: pwsh
+        run: ctest --preset windows-release --output-on-failure
+
+      - name: Run Executable Self-Check
+        shell: pwsh
+        run: |
+          ./build/windows-release/RacingBuddy.exe --version
+          ./build/windows-release/RacingBuddy.exe --self-check
+
+      - name: Dry-Run NSIS Windows x64 Packaging
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:PATH = "C:\Program Files (x86)\NSIS;$env:PATH"
+          }
+          cpack --config build/windows-release/CPackConfig.cmake -G NSIS -B build/packages
+          Get-ChildItem build/packages/*.exe | Select-Object Name, Length

@@ -1,0 +1,26 @@
+{
+  "ui": {
+    "toggleDashboardHotkey": "F9",
+    "startInGarageDashboardWhenDisconnected": true
+  },
+  "audio": {
+    "ttsBackend": "windows_native",
+    "sttBackend": "windows_native",
+    "duckingEnabled": true,
+    "duckingAttenuation": 0.45,
+    "maxCueDistanceMeters": 40.0
+  },
+  "ai": {
+    "preferredProvider": "ollama",
+    "timeoutSeconds": 10,
+    "ollama": {
+      "endpoint": "http://127.0.0.1:11434",
+      "model": "qwen2.5:7b"
+    },
+    "gemini": {
+      "endpoint": "https://generativelanguage.googleapis.com",
+      "model": "gemini-2.5-flash",
+      "apiKeyEnvVar": "GEMINI_API_KEY"
+    }
+  }
+}

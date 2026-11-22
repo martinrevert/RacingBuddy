@@ -1,0 +1,25 @@
+#pragma once
+
+#include "analysis/setup_diagnostics.hpp"
+#include "core/result.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace rb::ai {
+
+struct AiValidatedResponse {
+    std::string summary;
+    std::string driverAdvice;
+    std::vector<SetupChangeProposal> acceptedProposals;
+    std::vector<std::string> rejectedProposals;
+};
+
+// Parses LLM JSON output with simdjson and filters every setup proposal against GR86 physical limits.
+[[nodiscard]] Result<AiValidatedResponse> ParseAndValidateAiSetupJson(std::string_view jsonText);
+
+// Validates a single JSON-derived proposal against the closed Toyota GR86 catalog and ranges.
+[[nodiscard]] Result<void> ValidateAiProposalItem(const SetupChangeProposal& proposal);
+
+} // namespace rb::ai

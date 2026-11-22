@@ -1,0 +1,719 @@
+#include "ui/telemetry_views.hpp"
+#include "analysis/telemetry_interpreter.hpp"
+#include "ui/help_widget.hpp"
+
+#include <imgui.h>
+#include <implot.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+namespace rb::ui {
+namespace {
+
+constexpr float kTwoPi = 6.28318530718f;
+
+void RenderGlossaryHelpButton(const char *glossaryKey) {
+  RenderSectionHelpButton(glossaryKey, true);
+}
+
+} // namespace
+
+void DecimateMinMax(const std::vector<float> &srcX,
+                    const std::vector<float> &srcY, std::size_t maxBuckets,
+                    std::vector<float> &outX, std::vector<float> &outY) {
+  const std::size_t n = std::min(srcX.size(), srcY.size());
+  if (n == 0 || maxBuckets == 0) {
+    outX.clear();
+    outY.clear();
+    return;
+  }
+
+  if (n <= maxBuckets * 2) {
+    outX.assign(srcX.begin(), srcX.begin() + static_cast<std::ptrdiff_t>(n));
+    outY.assign(srcY.begin(), srcY.begin() + static_cast<std::ptrdiff_t>(n));
+    return;
+  }
+
+  outX.clear();
+  outY.clear();
+  if (outX.capacity() < maxBuckets * 2) {
+    outX.reserve(maxBuckets * 2);
+    outY.reserve(maxBuckets * 2);
+  }
+
+  const double bucketSize =
+      static_cast<double>(n) / static_cast<double>(maxBuckets);
+  for (std::size_t b = 0; b < maxBuckets; ++b) {
+    const std::size_t start =
+        static_cast<std::size_t>(static_cast<double>(b) * bucketSize);
+    const std::size_t end = std::min(
+        n, static_cast<std::size_t>(static_cast<double>(b + 1) * bucketSize));
+    if (start >= end)
+      continue;
+
+    std::size_t minIdx = start;
+    std::size_t maxIdx = start;
+    float minVal = srcY[start];
+    float maxVal = srcY[start];
+
+    for (std::size_t i = start + 1; i < end; ++i) {
+      const float y = srcY[i];
+      if (y < minVal) {
+        minVal = y;
+        minIdx = i;
+      }
+      if (y > maxVal) {
+        maxVal = y;
+        maxIdx = i;
+      }
+    }
+
+    if (minIdx == maxIdx) {
+      outX.push_back(srcX[minIdx]);
+      outY.push_back(srcY[minIdx]);
+    } else if (minIdx < maxIdx) {
+      outX.push_back(srcX[minIdx]);
+      outY.push_back(srcY[minIdx]);
+      outX.push_back(srcX[maxIdx]);
+      outY.push_back(srcY[maxIdx]);
+    } else {
+      outX.push_back(srcX[maxIdx]);
+      outY.push_back(srcY[maxIdx]);
+      outX.push_back(srcX[minIdx]);
+      outY.push_back(srcY[minIdx]);
+    }
+  }
+}
+
+void TelemetryWorkbenchView::SetLapData(const LapTelemetryData *lap,
+                                        const MathChannelsData *math,
+                                        const GhostManager *ghost) {
+  lap_ = lap;
+  math_ = math;
+  ghost_ = ghost;
+  lastLapPtr_ = nullptr; // Force buffer rebuild outside Render steady state
+  if (lap_ && !lap_->empty()) {
+    const float totalMeters = lap_->trackLengthMeters > 1.0f
+                                  ? lap_->trackLengthMeters
+                                  : lap_->lapDistMeters.back();
+    xMin_ = 0.0;
+    xMax_ = static_cast<double>(DistMetersToDisplay(totalMeters, unitSystem_));
+    cursorDistM_ = -1.0;
+    pendingAxisReset_ = true;
+  }
+}
+
+void TelemetryWorkbenchView::SetUnitSystem(UnitSystem unitSystem) noexcept {
+  if (unitSystem_ == unitSystem)
+    return;
+  unitSystem_ = unitSystem;
+  lastLapPtr_ = nullptr;
+  ResetZoom();
+}
+
+void TelemetryWorkbenchView::FocusDistanceRange(float startMeters,
+                                                float endMeters,
+                                                float cursorMeters) noexcept {
+  xMin_ = std::max(
+      0.0, static_cast<double>(DistMetersToDisplay(startMeters, unitSystem_)));
+  xMax_ = std::max(xMin_ + 50.0, static_cast<double>(DistMetersToDisplay(
+                                     endMeters, unitSystem_)));
+  cursorDistM_ = static_cast<double>(cursorMeters);
+  pendingAxisFocus_ = true;
+}
+
+void TelemetryWorkbenchView::ResetZoom() noexcept {
+  if (!lap_ || lap_->empty())
+    return;
+  const float totalMeters = lap_->trackLengthMeters > 1.0f
+                                ? lap_->trackLengthMeters
+                                : lap_->lapDistMeters.back();
+  xMin_ = 0.0;
+  xMax_ = static_cast<double>(DistMetersToDisplay(totalMeters, unitSystem_));
+  pendingAxisReset_ = true;
+}
+
+void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
+    std::size_t maxBuckets) {
+  if (!lap_ || lap_->empty())
+    return;
+
+  const std::size_t n = lap_->size();
+  const bool hasGhost = (ghost_ != nullptr && ghost_->HasActiveGhost());
+  const float ghostTime = hasGhost ? ghost_->ActiveLapTimeSeconds() : -1.0f;
+
+  if (lastLapPtr_ == lap_ && lastSampleCount_ == n &&
+        lastBucketTarget_ == maxBuckets && lastBuiltUnitSystem_ == unitSystem_ &&
+        std::fabs(lastGhostLapTime_ - ghostTime) < 1e-4f) {
+          return; // Zero work & zero allocations on steady frames
+        }
+
+        lastLapPtr_ = lap_;
+        lastSampleCount_ = n;
+        lastBucketTarget_ = maxBuckets;
+        lastBuiltUnitSystem_ = unitSystem_;
+        lastGhostLapTime_ = ghostTime;
+
+        rawDelta_.resize(n);
+        rawGhostSpeed_.resize(n);
+        rawAbsScaled_.resize(n);
+
+        for (std::size_t i = 0; i < n; ++i) {
+          rawAbsScaled_[i] = lap_->absActive[i] * 100.0f;
+          if (hasGhost) {
+            const float t = (i < lap_->sampleTimeSec.size())
+                                ? lap_->sampleTimeSec[i]
+                                : 0.0f;
+            rawDelta_[i] =
+                ghost_->ComputeTimeDeltaSeconds(lap_->lapDistPct[i], t);
+            const auto gs = ghost_->SampleAtLapDistPct(lap_->lapDistPct[i]);
+            rawGhostSpeed_[i] = SpeedKmhToDisplay(
+                gs.has_value() ? (gs->speedMs * 3.6f) : lap_->speedKmh[i],
+                unitSystem_);
+          } else {
+            rawDelta_[i] = 0.0f;
+            rawGhostSpeed_[i] =
+                SpeedKmhToDisplay(lap_->speedKmh[i], unitSystem_);
+          }
+        }
+
+        DecimateMinMax(lap_->lapDistMeters, lap_->speedKmh, maxBuckets,
+                       decDist_, decSpeed_);
+        DecimateMinMax(lap_->lapDistMeters, rawDelta_, maxBuckets, decDeltaX_,
+                       decDelta_);
+        DecimateMinMax(lap_->lapDistMeters, rawGhostSpeed_, maxBuckets,
+                       decGhostX_, decGhostSpeed_);
+        DecimateMinMax(lap_->lapDistMeters, lap_->throttlePct, maxBuckets,
+                       decPedalX_, decThrottle_);
+        DecimateMinMax(lap_->lapDistMeters, lap_->brakePct, maxBuckets,
+                       decBrakeX_, decBrake_);
+        DecimateMinMax(lap_->lapDistMeters, rawAbsScaled_, maxBuckets, decAbsX_,
+                       decAbs_);
+        DecimateMinMax(lap_->lapDistMeters, lap_->steerAngleDeg, maxBuckets,
+                       decSteerX_, decSteer_);
+        DecimateMinMax(lap_->lapDistMeters, lap_->yawRateRadS, maxBuckets,
+                       decYawX_, decYaw_);
+
+        if (math_ && math_->frontLeftBumpstopDeflMm.size() == n) {
+          DecimateMinMax(lap_->lapDistMeters, math_->frontLeftBumpstopDeflMm,
+                         maxBuckets, decBumpX_, decFlBump_);
+          DecimateMinMax(lap_->lapDistMeters, math_->frontRightBumpstopDeflMm,
+                         maxBuckets, decFrBumpX_, decFrBump_);
+        } else {
+          decBumpX_.clear();
+          decFlBump_.clear();
+          decFrBump_.clear();
+        }
+
+        if (unitSystem_ == UnitSystem::Imperial) {
+          auto scaleX = [](std::vector<float> &vec) {
+            for (float &v : vec)
+              v = DistMetersToDisplay(v, UnitSystem::Imperial);
+          };
+          scaleX(decDist_);
+          scaleX(decDeltaX_);
+          scaleX(decGhostX_);
+          scaleX(decPedalX_);
+          scaleX(decBrakeX_);
+          scaleX(decAbsX_);
+          scaleX(decSteerX_);
+          scaleX(decYawX_);
+          scaleX(decBumpX_);
+          scaleX(decFrBumpX_);
+          for (float &s : decSpeed_)
+            s = SpeedKmhToDisplay(s, UnitSystem::Imperial);
+          for (float &b : decFlBump_)
+            b = LengthMmToDisplay(b, UnitSystem::Imperial);
+          for (float &b : decFrBump_)
+            b = LengthMmToDisplay(b, UnitSystem::Imperial);
+        }
+
+        // G-G Friction Circle (stride-decimated to <= 1200 points for 144Hz GPU
+        // efficiency)
+        const std::size_t ggStep = std::max<std::size_t>(1, n / 1200);
+        ggLat_.clear();
+        ggLong_.clear();
+        for (std::size_t i = 0; i < n; i += ggStep) {
+          ggLat_.push_back(lap_->latAccelG[i]);
+          ggLong_.push_back(lap_->longAccelG[i]);
+        }
+
+        const float radiusG = EstimateFrictionCircleRadiusG(*lap_);
+        constexpr std::size_t kCirclePts = 96;
+        ggEnvelopeX_.resize(kCirclePts + 1);
+        ggEnvelopeY_.resize(kCirclePts + 1);
+        for (std::size_t i = 0; i <= kCirclePts; ++i) {
+          const float theta =
+              kTwoPi * (static_cast<float>(i) / static_cast<float>(kCirclePts));
+          ggEnvelopeX_[i] = radiusG * std::cos(theta);
+          ggEnvelopeY_[i] = radiusG * std::sin(theta);
+        }
+
+        // 2D Track map split into gaining vs losing sectors relative to Ghost
+        mapGainX_.clear();
+        mapGainY_.clear();
+        mapLossX_.clear();
+        mapLossY_.clear();
+        trackOutlineX_.clear();
+        trackOutlineY_.clear();
+        if (math_ && math_->trackMapX.size() == n) {
+          trackOutlineX_.reserve(n);
+          trackOutlineY_.reserve(n);
+          for (std::size_t i = 0; i < n; ++i) {
+            trackOutlineX_.push_back(
+                DistMetersToDisplay(math_->trackMapX[i], unitSystem_));
+            trackOutlineY_.push_back(
+                DistMetersToDisplay(math_->trackMapY[i], unitSystem_));
+          }
+
+          const std::size_t mapStep = std::max<std::size_t>(1, n / 900);
+          for (std::size_t i = 0; i < n; i += mapStep) {
+            const float deltaSlope =
+                (i >= mapStep) ? (rawDelta_[i] - rawDelta_[i - mapStep]) : 0.0f;
+            const float mx =
+                DistMetersToDisplay(math_->trackMapX[i], unitSystem_);
+            const float my =
+                DistMetersToDisplay(math_->trackMapY[i], unitSystem_);
+            if (deltaSlope <= 0.0f) {
+              mapGainX_.push_back(mx);
+              mapGainY_.push_back(my);
+            } else {
+              mapLossX_.push_back(mx);
+              mapLossY_.push_back(my);
+            }
+          }
+        }
+
+        damperBinCenters_.resize(kDamperHistogramBins);
+        if (math_) {
+          for (std::size_t b = 0; b < kDamperHistogramBins; ++b) {
+            damperBinCenters_[b] = DamperVelMmsToDisplay(
+                math_->damperHistograms[0].binCentersMmS[b], unitSystem_);
+          }
+        }
+  }
+
+  void TelemetryWorkbenchView::Render() {
+    if (!ImGui::Begin("Estacion de Telemetria (Telemetry Workbench)")) {
+      ImGui::End();
+      return;
+    }
+
+    if (!lap_ || lap_->empty()) {
+      ImGui::TextDisabled("Sin vuelta seleccionada. Selecciona una vuelta en "
+                          "el Gestor de Sesion.");
+      RenderSectionHelpButton("workbench_overview");
+      ImGui::End();
+      return;
+    }
+
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float availWidth = std::max(300.0f, avail.x);
+    const float availHeight = std::max(480.0f, avail.y);
+    const std::size_t maxBuckets = static_cast<std::size_t>(
+        std::clamp(availWidth * 0.5f, 200.0f, 1600.0f));
+    RebuildPreallocatedBuffers(maxBuckets);
+
+    const char *distUnit = DistanceUnitLabel(unitSystem_);
+    const char *speedUnit = SpeedUnitLabel(unitSystem_);
+    const char *fineUnit = LengthFineUnitLabel(unitSystem_);
+    const char *dampUnit = DamperVelUnitLabel(unitSystem_);
+
+    char distAxisLabel[48];
+    char speedAxisLabel[48];
+    char bumpAxisLabel[48];
+    char dampAxisLabel[48];
+    char mapXAxisLabel[32];
+    char mapYAxisLabel[32];
+    std::snprintf(distAxisLabel, sizeof(distAxisLabel), "Distancia (%s)",
+                  distUnit);
+    std::snprintf(speedAxisLabel, sizeof(speedAxisLabel), "Velocidad (%s)",
+                  speedUnit);
+    std::snprintf(bumpAxisLabel, sizeof(bumpAxisLabel),
+                  "Deflexion vs Tope (%s)", fineUnit);
+    std::snprintf(dampAxisLabel, sizeof(dampAxisLabel), "Velocidad (%s)",
+                  dampUnit);
+    std::snprintf(mapXAxisLabel, sizeof(mapXAxisLabel), "X (%s)", distUnit);
+    std::snprintf(mapYAxisLabel, sizeof(mapYAxisLabel), "Y (%s)", distUnit);
+
+    ImGui::Text("Vuelta %d | Tiempo: %.3f s | Distancia: %.0f %s | Muestras: "
+                "%zu (Decimadas: %zu)",
+                lap_->lapNumber, lap_->lapTimeSeconds,
+                DistMetersToDisplay(lap_->trackLengthMeters, unitSystem_),
+                distUnit, lap_->size(), decDist_.size());
+    RenderSectionHelpButton("workbench_overview");
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset Zoom")) {
+      ResetZoom();
+    }
+    if (cursorDistM_ >= 0.0) {
+      ImGui::SameLine();
+      ImGui::TextColored(
+          ImVec4(1.0f, 0.9f, 0.25f, 1.0f), "| Cursor: %.1f %s",
+          DistMetersToDisplay(static_cast<float>(cursorDistM_), unitSystem_),
+          distUnit);
+    }
+
+    ImGui::Separator();
+
+    const float totalLenM = std::max(100.0f, lap_->trackLengthMeters);
+    const double cursorPlotX =
+        (cursorDistM_ >= 0.0)
+            ? static_cast<double>(DistMetersToDisplay(
+                  static_cast<float>(cursorDistM_), unitSystem_))
+            : -1.0;
+    const ImPlotCond axisCond = (pendingAxisReset_ || pendingAxisFocus_)
+                                    ? ImPlotCond_Always
+                                    : ImPlotCond_Once;
+
+    const float hSpeed = std::clamp(availHeight * 0.20f, 130.0f, 220.0f);
+    const float hPedal = std::clamp(availHeight * 0.16f, 115.0f, 185.0f);
+    const float hSteer = std::clamp(availHeight * 0.14f, 105.0f, 160.0f);
+    const float hBump = std::clamp(availHeight * 0.13f, 100.0f, 150.0f);
+
+    auto lineSpec = [](ImVec4 col, float weight = 1.0f,
+                       ImPlotItemFlags flags = ImPlotItemFlags_None) {
+      ImPlotSpec s;
+      s.LineColor = col;
+      s.LineWeight = weight;
+      s.Flags = flags;
+      return s;
+    };
+    auto fillSpec = [](ImVec4 col) {
+      ImPlotSpec s;
+      s.FillColor = col;
+      return s;
+    };
+    auto markerSpec = [](ImPlotMarker marker, float size, ImVec4 col) {
+      ImPlotSpec s;
+      s.Marker = marker;
+      s.MarkerSize = size;
+      s.MarkerFillColor = col;
+      s.MarkerLineColor = col;
+      return s;
+    };
+
+    // 1. Synchronized Speed & Delta Time
+    ImGui::Text("1. Velocidad (%s) vs Referencia y Delta Time (s)", speedUnit);
+    RenderGlossaryHelpButton("delta_speed");
+    if (ImPlot::BeginPlot("##SpeedAndDelta", ImVec2(-1.0f, hSpeed),
+                          ImPlotFlags_NoTitle)) {
+      ImPlot::SetupAxis(ImAxis_X1, distAxisLabel);
+      ImPlot::SetupAxis(ImAxis_Y1, speedAxisLabel);
+      ImPlot::SetupAxis(ImAxis_Y2, "Delta (s)", ImPlotAxisFlags_Opposite);
+      ImPlot::SetupAxisLimits(ImAxis_X1, xMin_, xMax_, axisCond);
+      ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0,
+                              unitSystem_ == UnitSystem::Metric ? 230.0 : 145.0,
+                              ImPlotCond_Once);
+      ImPlot::SetupAxisLimits(ImAxis_Y2, -2.5, 2.5, ImPlotCond_Once);
+      ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
+
+      ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
+      if (!decGhostX_.empty() && ghost_ && ghost_->HasActiveGhost()) {
+        ImPlot::PlotLine("Referencia", decGhostX_.data(), decGhostSpeed_.data(),
+                         static_cast<int>(decGhostX_.size()),
+                         lineSpec(ImVec4(0.95f, 0.95f, 0.95f, 0.60f), 1.5f));
+      }
+      if (!decDist_.empty()) {
+        ImPlot::PlotLine("Velocidad", decDist_.data(), decSpeed_.data(),
+                         static_cast<int>(decDist_.size()),
+                         lineSpec(ImVec4(0.20f, 0.82f, 1.0f, 1.0f), 2.0f));
+      }
+
+      if (!decDeltaX_.empty() && ghost_ && ghost_->HasActiveGhost()) {
+        ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+        ImPlot::PlotLine("Delta (s)", decDeltaX_.data(), decDelta_.data(),
+                         static_cast<int>(decDeltaX_.size()),
+                         lineSpec(ImVec4(1.0f, 0.72f, 0.20f, 0.9f), 1.6f));
+      }
+
+      if (ImPlot::IsPlotHovered()) {
+        cursorDistM_ = std::clamp(
+            static_cast<double>(DisplayToDistMeters(
+                static_cast<float>(ImPlot::GetPlotMousePos().x), unitSystem_)),
+            0.0, static_cast<double>(totalLenM));
+      }
+        if (cursorPlotX >= 0.0) {
+          ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
+          ImPlot::PlotInfLines(
+              "Cursor", &cursorPlotX, 1,
+              lineSpec(ImVec4(1.0f, 0.92f, 0.2f, 0.85f), 1.5f));
+        }
+        ImPlot::EndPlot();
+      }
+
+      // 2. Synchronized Pedals & ABS Intervention
+      ImGui::TextUnformatted(
+          "2. Pedales (Acelerador / Freno) e Intervencion ABS");
+      RenderGlossaryHelpButton("pedals_abs");
+      if (ImPlot::BeginPlot("##PedalsAndAbs", ImVec2(-1.0f, hPedal),
+                            ImPlotFlags_NoTitle)) {
+        ImPlot::SetupAxis(ImAxis_X1, distAxisLabel);
+        ImPlot::SetupAxis(ImAxis_Y1, "Pedal (%)");
+        ImPlot::SetupAxisLimits(ImAxis_X1, xMin_, xMax_, axisCond);
+        ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 105.0, ImPlotCond_Always);
+        ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
+
+        if (!decAbsX_.empty()) {
+          ImPlot::PlotShaded("ABS Activo", decAbsX_.data(), decAbs_.data(),
+                             static_cast<int>(decAbsX_.size()), 0.0,
+                             fillSpec(ImVec4(1.0f, 0.80f, 0.0f, 0.30f)));
+        }
+        if (!decPedalX_.empty()) {
+          ImPlot::PlotLine("Acelerador", decPedalX_.data(), decThrottle_.data(),
+                           static_cast<int>(decPedalX_.size()),
+                           lineSpec(ImVec4(0.15f, 0.92f, 0.30f, 1.0f), 1.9f));
+        }
+        if (!decBrakeX_.empty()) {
+          ImPlot::PlotLine("Freno", decBrakeX_.data(), decBrake_.data(),
+                           static_cast<int>(decBrakeX_.size()),
+                           lineSpec(ImVec4(0.95f, 0.18f, 0.18f, 1.0f), 1.9f));
+        }
+
+        if (ImPlot::IsPlotHovered()) {
+          cursorDistM_ =
+              std::clamp(static_cast<double>(DisplayToDistMeters(
+                             static_cast<float>(ImPlot::GetPlotMousePos().x),
+                             unitSystem_)),
+                         0.0, static_cast<double>(totalLenM));
+        }
+          if (cursorPlotX >= 0.0) {
+            ImPlot::PlotInfLines(
+                "Cursor", &cursorPlotX, 1,
+                lineSpec(ImVec4(1.0f, 0.92f, 0.2f, 0.85f), 1.5f));
+          }
+          ImPlot::EndPlot();
+        }
+
+        // 3. Synchronized Steering & Yaw Rate
+        ImGui::TextUnformatted(
+            "3. Angulo de Direccion (deg) y Yaw Rate (rad/s)");
+        RenderGlossaryHelpButton("steering_yaw");
+        if (ImPlot::BeginPlot("##SteerAndYaw", ImVec2(-1.0f, hSteer),
+                              ImPlotFlags_NoTitle)) {
+          ImPlot::SetupAxis(ImAxis_X1, distAxisLabel);
+          ImPlot::SetupAxis(ImAxis_Y1, "Volante (deg)");
+          ImPlot::SetupAxis(ImAxis_Y2, "Yaw (rad/s)", ImPlotAxisFlags_Opposite);
+          ImPlot::SetupAxisLimits(ImAxis_X1, xMin_, xMax_, axisCond);
+          ImPlot::SetupAxisLimits(ImAxis_Y1, -90.0, 90.0, ImPlotCond_Once);
+          ImPlot::SetupAxisLimits(ImAxis_Y2, -1.0, 1.0, ImPlotCond_Once);
+          ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
+
+          ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
+          if (!decSteerX_.empty()) {
+            ImPlot::PlotLine("Volante", decSteerX_.data(), decSteer_.data(),
+                             static_cast<int>(decSteerX_.size()),
+                             lineSpec(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), 1.7f));
+          }
+
+          ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+          if (!decYawX_.empty()) {
+            ImPlot::PlotLine("Yaw Rate", decYawX_.data(), decYaw_.data(),
+                             static_cast<int>(decYawX_.size()),
+                             lineSpec(ImVec4(0.95f, 0.50f, 0.95f, 0.9f), 1.5f));
+          }
+
+          if (ImPlot::IsPlotHovered()) {
+            cursorDistM_ =
+                std::clamp(static_cast<double>(DisplayToDistMeters(
+                               static_cast<float>(ImPlot::GetPlotMousePos().x),
+                               unitSystem_)),
+                           0.0, static_cast<double>(totalLenM));
+          }
+            if (cursorPlotX >= 0.0) {
+              ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
+              ImPlot::PlotInfLines(
+                  "Cursor", &cursorPlotX, 1,
+                  lineSpec(ImVec4(1.0f, 0.92f, 0.2f, 0.85f), 1.5f));
+            }
+            ImPlot::EndPlot();
+          }
+
+          // 4. Front Bumpstop Engagement Channel
+          ImGui::Text("4. Canal Matematico: Contacto con Topes Delanteros (%s)",
+                      fineUnit);
+          RenderGlossaryHelpButton("bumpstop");
+          if (ImPlot::BeginPlot("##Bumpstop", ImVec2(-1.0f, hBump),
+                                ImPlotFlags_NoTitle)) {
+            ImPlot::SetupAxis(ImAxis_X1, distAxisLabel);
+            ImPlot::SetupAxis(ImAxis_Y1, bumpAxisLabel);
+            ImPlot::SetupAxisLimits(ImAxis_X1, xMin_, xMax_, axisCond);
+            const double bumpLim =
+                (unitSystem_ == UnitSystem::Metric) ? 20.0 : 0.8;
+            ImPlot::SetupAxisLimits(ImAxis_Y1, -bumpLim, bumpLim,
+                                    ImPlotCond_Once);
+            ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
+
+            const double zeroLine = 0.0;
+        ImPlot::PlotInfLines("Umbral 0", &zeroLine, 1,
+                             lineSpec(ImVec4(0.9f, 0.9f, 0.9f, 0.4f), 1.0f, ImPlotInfLinesFlags_Horizontal));
+
+        if (!decBumpX_.empty()) {
+              ImPlotSpec flSpec =
+                  lineSpec(ImVec4(1.0f, 0.45f, 0.25f, 1.0f), 1.7f);
+              flSpec.FillColor = ImVec4(0.95f, 0.2f, 0.2f, 0.30f);
+              ImPlot::PlotLine("FL Bumpstop", decBumpX_.data(),
+                               decFlBump_.data(),
+                               static_cast<int>(decBumpX_.size()), flSpec);
+              ImPlot::PlotLine(
+                  "FR Bumpstop", decFrBumpX_.data(), decFrBump_.data(),
+                  static_cast<int>(decFrBumpX_.size()),
+                  lineSpec(ImVec4(0.35f, 0.85f, 1.0f, 0.9f), 1.5f));
+        }
+
+        if (ImPlot::IsPlotHovered()) {
+              cursorDistM_ = std::clamp(
+                  static_cast<double>(DisplayToDistMeters(
+                      static_cast<float>(ImPlot::GetPlotMousePos().x),
+                      unitSystem_)),
+                  0.0, static_cast<double>(totalLenM));
+        }
+              if (cursorPlotX >= 0.0) {
+                ImPlot::PlotInfLines(
+                    "Cursor", &cursorPlotX, 1,
+                    lineSpec(ImVec4(1.0f, 0.92f, 0.2f, 0.85f), 1.5f));
+              }
+              ImPlot::EndPlot();
+    }
+
+    pendingAxisReset_ = false;
+    pendingAxisFocus_ = false;
+
+    ImGui::Spacing();
+
+    // Bottom engineering suite: 3-column horizontal grid when wide, stacked/2-col when narrow
+    const float lowerPlotH = std::clamp(availHeight * 0.24f, 190.0f, 260.0f);
+    const int lowerCols = (availWidth >= 660.0f) ? 3 : 1;
+    if (lowerCols == 3) {
+              const float colWidth =
+                  std::max(210.0f, (availWidth - 16.0f) / 3.0f);
+              ImGui::Columns(3, "LowerEngineeringGrid", false);
+              ImGui::SetColumnWidth(0, colWidth);
+    }
+
+    // 5A. G-G Diagram
+    ImGui::TextUnformatted("Circulo de Friccion (G-G)");
+    RenderGlossaryHelpButton("friction_circle");
+    if (ImPlot::BeginPlot("##GGCircle", ImVec2(-1.0f, lowerPlotH), ImPlotFlags_Equal | ImPlotFlags_NoTitle)) {
+              ImPlot::SetupAxes("Lat G", "Long G");
+              ImPlot::SetupAxesLimits(-1.6, 1.6, -1.6, 1.6, ImPlotCond_Once);
+              if (!ggEnvelopeX_.empty()) {
+                ImPlot::PlotLine(
+                    "Limite G", ggEnvelopeX_.data(), ggEnvelopeY_.data(),
+                    static_cast<int>(ggEnvelopeX_.size()),
+                    lineSpec(ImVec4(0.6f, 0.6f, 0.6f, 0.45f), 1.2f));
+              }
+              if (!ggLat_.empty()) {
+                ImPlot::PlotScatter(
+                    "Muestras", ggLat_.data(), ggLong_.data(),
+                    static_cast<int>(ggLat_.size()),
+                    markerSpec(ImPlotMarker_Circle, 2.2f,
+                               ImVec4(0.2f, 0.85f, 1.0f, 0.65f)));
+              }
+              ImPlot::EndPlot();
+    }
+
+    if (lowerCols == 3) {
+              const float colWidth =
+                  std::max(210.0f, (availWidth - 16.0f) / 3.0f);
+              ImGui::NextColumn();
+              ImGui::SetColumnWidth(1, colWidth);
+    }
+
+    // 5B. Damper Velocity Histograms
+    ImGui::TextUnformatted("Histograma Amortiguadores");
+    RenderGlossaryHelpButton("damper_histogram");
+              if (math_ && damperBinCenters_.size() == kDamperHistogramBins) {
+                const auto &flHist = math_->damperHistograms[0];
+                const auto &rlHist = math_->damperHistograms[2];
+                if (ImPlot::BeginPlot("##DamperHist",
+                                      ImVec2(-1.0f, lowerPlotH - 22.0f),
+                                      ImPlotFlags_NoTitle)) {
+                  ImPlot::SetupAxes(dampAxisLabel, "% Tiempo");
+                  const double histLim = (unitSystem_ == UnitSystem::Metric)
+                                             ? 150.0
+                                             : (150.0 / 25.4);
+                  const double lowBound = (unitSystem_ == UnitSystem::Metric)
+                                              ? 25.0
+                                              : (25.0 / 25.4);
+                  const double barWidth =
+                      (unitSystem_ == UnitSystem::Metric) ? 8.5 : (8.5 / 25.4);
+                  ImPlot::SetupAxesLimits(-histLim, histLim, 0.0, 40.0,
+                                          ImPlotCond_Always);
+                  const double lowBounds[2] = {-lowBound, lowBound};
+                  ImPlot::PlotInfLines(
+                      "Baja Vel", lowBounds, 2,
+                      lineSpec(ImVec4(1.0f, 0.85f, 0.25f, 0.6f), 1.0f));
+
+            ImPlot::PlotBars("Delantero Izq", damperBinCenters_.data(), flHist.pctTime.data(),
+                             static_cast<int>(kDamperHistogramBins), barWidth,
+                             fillSpec(ImVec4(0.2f, 0.75f, 1.0f, 0.7f)));
+            ImPlot::PlotLine("Trasero Izq", damperBinCenters_.data(), rlHist.pctTime.data(),
+                             static_cast<int>(kDamperHistogramBins),
+                             lineSpec(ImVec4(1.0f, 0.55f, 0.2f, 0.9f), 1.5f));
+            ImPlot::EndPlot();
+                }
+                ImGui::Text("Simetria Baja Vel: FL %.1f%% | RL %.1f%%",
+                            flHist.lowSpeedAsymmetryRatio * 100.0f,
+                            rlHist.lowSpeedAsymmetryRatio * 100.0f);
+              }
+
+              if (lowerCols == 3) {
+                const float colWidth =
+                    std::max(210.0f, (availWidth - 16.0f) / 3.0f);
+                ImGui::NextColumn();
+                ImGui::SetColumnWidth(2, colWidth);
+              }
+
+              // 5C. 2D Track Map
+              ImGui::TextUnformatted("Mapa 2D del Circuito");
+              RenderGlossaryHelpButton("track_map");
+                if (math_ && !trackOutlineX_.empty()) {
+                  if (ImPlot::BeginPlot(
+                          "##TrackMap2D", ImVec2(-1.0f, lowerPlotH),
+                          ImPlotFlags_Equal | ImPlotFlags_NoTitle)) {
+            ImPlot::SetupAxes(mapXAxisLabel, mapYAxisLabel);
+            ImPlot::PlotLine("Circuito", trackOutlineX_.data(), trackOutlineY_.data(),
+                             static_cast<int>(trackOutlineX_.size()),
+                             lineSpec(ImVec4(0.55f, 0.62f, 0.72f, 0.65f), 2.0f));
+
+            if (!mapGainX_.empty()) {
+                      ImPlot::PlotScatter(
+                          "Gana", mapGainX_.data(), mapGainY_.data(),
+                          static_cast<int>(mapGainX_.size()),
+                          markerSpec(ImPlotMarker_Circle, 2.5f,
+                                     ImVec4(0.2f, 0.9f, 0.35f, 0.8f)));
+            }
+            if (!mapLossX_.empty()) {
+                      ImPlot::PlotScatter(
+                          "Pierde", mapLossX_.data(), mapLossY_.data(),
+                          static_cast<int>(mapLossX_.size()),
+                          markerSpec(ImPlotMarker_Circle, 2.5f,
+                                     ImVec4(0.95f, 0.25f, 0.25f, 0.8f)));
+            }
+
+            if (cursorDistM_ >= 0.0 && !lap_->lapDistMeters.empty()) {
+                      auto it =
+                          std::lower_bound(lap_->lapDistMeters.begin(),
+                                           lap_->lapDistMeters.end(),
+                                           static_cast<float>(cursorDistM_));
+                const std::size_t idx = std::min(trackOutlineX_.size() - 1,
+                                                 static_cast<std::size_t>(std::distance(lap_->lapDistMeters.begin(), it)));
+                const float cx = trackOutlineX_[idx];
+                const float cy = trackOutlineY_[idx];
+                ImPlot::PlotScatter("Cursor", &cx, &cy, 1,
+                                    markerSpec(ImPlotMarker_Diamond, 7.0f, ImVec4(1.0f, 0.92f, 0.1f, 1.0f)));
+            }
+            ImPlot::EndPlot();
+                  }
+                }
+
+                if (lowerCols == 3) {
+                  ImGui::Columns(1);
+                }
+                ImGui::End();
+              }
+
+} // namespace rb::ui

@@ -1,0 +1,51 @@
+#pragma once
+
+#include "ai/llm_advisor.hpp"
+#include "analysis/setup_diagnostics.hpp"
+#include "analysis/telemetry_interpreter.hpp"
+#include "core/telemetry_types.hpp"
+
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace rb::ui {
+
+struct AiChatEntry {
+    std::string role; // "Piloto" | "Ingeniero AI" | "Nivel 1 Fallback"
+    std::string message;
+    std::vector<SetupChangeProposal> validatedProposals;
+    std::vector<std::string> rejectedNotes;
+};
+
+class AiTerminalPanel {
+public:
+    explicit AiTerminalPanel(ai::LlmAdvisor* advisor = nullptr);
+
+    void SetAdvisor(ai::LlmAdvisor* advisor) noexcept { advisor_ = advisor; }
+    void Render(const TelemetryRecording& recording,
+                const TelemetryAnalysisResult& lapAnalysis,
+                const SetupDiagnosticReport& setupReport);
+
+private:
+    void DispatchQuery(const std::string& question,
+                       const TelemetryRecording& recording,
+                       const TelemetryAnalysisResult& lapAnalysis,
+                       const SetupDiagnosticReport& setupReport);
+    void PollCompletedResponse();
+
+    ai::LlmAdvisor* advisor_ = nullptr;
+    int providerIdx_ = 0; // 0=Ollama, 1=Gemini
+    char ollamaModelBuf_[128] = "qwen2.5:7b";
+    char ollamaEndpointBuf_[256] = "http://127.0.0.1:11434/api/chat";
+    char geminiModelBuf_[128] = "gemini-2.5-flash";
+    char promptBuf_[512] = "";
+
+    bool queryInFlight_ = false;
+    std::mutex resultMutex_;
+    std::optional<ai::AiQueryResult> pendingResult_;
+    std::vector<AiChatEntry> history_;
+};
+
+} // namespace rb::ui

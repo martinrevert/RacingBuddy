@@ -1,0 +1,14 @@
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+namespace rb {
+
+inline constexpr std::string_view kAppName = "RacingBuddy";
+inline constexpr std::string_view kVersionString = "@PROJECT_VERSION@";
+inline constexpr uint32_t kVersionMajor = @PROJECT_VERSION_MAJOR@u;
+inline constexpr uint32_t kVersionMinor = @PROJECT_VERSION_MINOR@u;
+inline constexpr uint32_t kVersionPatch = @PROJECT_VERSION_PATCH@u;
+
+} // namespace rb

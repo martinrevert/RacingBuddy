@@ -1,0 +1,69 @@
+#pragma once
+
+#include "ai/llm_advisor.hpp"
+#include "audio/stt_backend.hpp"
+#include "audio/tts_engine.hpp"
+#include "core/telemetry_pipeline.hpp"
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace rb::audio {
+
+class WindowsNativeSttBackend final : public ISttBackend {
+public:
+    [[nodiscard]] bool Initialize() override;
+    [[nodiscard]] std::string TranscribePcm(const std::vector<int16_t>& pcmMono, uint32_t sampleRateHz) override;
+    [[nodiscard]] std::string_view Name() const noexcept override { return "Windows Native Speech"; }
+};
+
+// Thread 6: Push-to-Talk microphone capture (WASAPI) -> STT -> LlmAdvisor -> TtsEngine.
+class PttController {
+public:
+    PttController() = default;
+    ~PttController();
+
+    PttController(const PttController&) = delete;
+    PttController& operator=(const PttController&) = delete;
+
+    void Start(TelemetryPipeline* pipeline,
+               ai::LlmAdvisor* advisor,
+               TtsEngine* tts,
+               std::unique_ptr<ISttBackend> sttBackend = nullptr,
+               int virtualKeyCode = 0x77 /* VK_F8 */,
+               std::function<bool()> customPttHeldFn = {});
+    void Stop();
+
+    void SetBackend(std::unique_ptr<ISttBackend> sttBackend);
+    void SetHotkeyVirtualKey(int vk) noexcept { pttVirtualKey_.store(vk, std::memory_order_relaxed); }
+    void SetCustomHeldQuery(std::function<bool()> fn) { customPttHeldFn_ = std::move(fn); }
+    void SetContext(TelemetryRecording recording, TelemetryAnalysisResult analysis, SetupDiagnosticReport setup);
+
+    [[nodiscard]] bool IsPttActive() const noexcept { return pttActive_.load(std::memory_order_acquire); }
+
+private:
+    void WorkerLoop();
+    void RecordAndProcessQuery();
+
+    TelemetryPipeline* pipeline_ = nullptr;
+    ai::LlmAdvisor* advisor_ = nullptr;
+    TtsEngine* tts_ = nullptr;
+    std::unique_ptr<ISttBackend> sttBackend_;
+
+    std::mutex contextMutex_;
+    TelemetryRecording recording_;
+    TelemetryAnalysisResult analysis_;
+    SetupDiagnosticReport setupReport_;
+
+    std::atomic<int> pttVirtualKey_{0x77}; // VK_F8
+    std::function<bool()> customPttHeldFn_;
+    std::atomic<bool> pttActive_{false};
+    std::atomic<bool> running_{false};
+    std::thread worker_;
+};
+
+} // namespace rb::audio

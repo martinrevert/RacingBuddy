@@ -12,12 +12,13 @@ namespace rb::ui {
 class SetupView {
 public:
   void Render(const TelemetryRecording &recording,
-                StorageRepository* repo,
-                UnitSystem unitSystem = UnitSystem::Metric);
+              const SetupDiagnosticReport &report,
+              StorageRepository* repo,
+              UnitSystem unitSystem = UnitSystem::Metric);
 
-              private:
-                char profileNameBuf_[128] = "GR86 Setup Sugerido";
-                std::string saveStatus_;
+private:
+  char profileNameBuf_[128] = "GR86 Setup Sugerido";
+  std::string saveStatus_;
 };
 
 } // namespace rb::ui

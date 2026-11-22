@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-set(RACINGBUDDY_DEFAULT_VERSION "0.1.0") # x-release-please-version
+set(RACINGBUDDY_DEFAULT_VERSION "0.2.0") # x-release-please-version
 if(DEFINED RACINGBUDDY_VERSION AND NOT "${RACINGBUDDY_VERSION}" STREQUAL "")
     set(RACINGBUDDY_PROJECT_VERSION "${RACINGBUDDY_VERSION}")
 else()
@@ -371,13 +371,6 @@ install(DIRECTORY
     "${CMAKE_CURRENT_SOURCE_DIR}/db/migrations"
     DESTINATION "db"
 )
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
-    install(DIRECTORY
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-        DESTINATION "."
-    )
-endif()
 
 # CPack configuration (Windows x64 NSIS Installer + Portable ZIP)
 set(CPACK_PACKAGE_NAME "RacingBuddy")

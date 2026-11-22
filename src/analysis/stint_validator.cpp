@@ -1,4 +1,5 @@
 #include "analysis/stint_validator.hpp"
+#include "core/unit_system.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,6 +18,10 @@ StintValidationResult ValidateStintLaps(const std::vector<LapTelemetryData>& lap
     for (const auto& lap : laps) {
         if (lap.isOutLap) {
             ++out.rejectedOutlaps;
+            continue;
+        }
+        if (lap.isFirstLaunchLap) {
+            ++out.rejectedLaunchLaps;
             continue;
         }
         if (lap.incidentCount > 0) {
@@ -74,8 +79,8 @@ StintValidationResult ValidateStintLaps(const std::vector<LapTelemetryData>& lap
         out.classification = StintClassification::Qualifying;
         char buf[192];
         std::snprintf(buf, sizeof(buf),
-                      "Tanda Clasificacion valida (%zu vueltas limpias, mejor %.3f s, dispersion %.3f s).",
-                      out.validLaps.size(), out.bestLapTimeSec, out.paceSpreadSec);
+                      "Tanda Clasificacion valida (%zu vueltas limpias, mejor %s, dispersion %.3f s).",
+                      out.validLaps.size(), FormatLapTimeMmSsMs(out.bestLapTimeSec).c_str(), out.paceSpreadSec);
         out.summaryMessage = buf;
     } else {
         out.classification = StintClassification::InsufficientData;

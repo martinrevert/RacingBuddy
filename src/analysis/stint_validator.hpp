@@ -19,6 +19,7 @@ struct StintValidationResult {
     std::vector<const LapTelemetryData*> validLaps;
     std::size_t totalLaps = 0;
     std::size_t rejectedOutlaps = 0;
+    std::size_t rejectedLaunchLaps = 0;
     std::size_t rejectedIncidents = 0;
     std::size_t rejectedOutliers = 0;
     float bestLapTimeSec = 0.0f;

@@ -338,9 +338,9 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
     std::snprintf(mapXAxisLabel, sizeof(mapXAxisLabel), "X (%s)", distUnit);
     std::snprintf(mapYAxisLabel, sizeof(mapYAxisLabel), "Y (%s)", distUnit);
 
-    ImGui::Text("Vuelta %d | Tiempo: %.3f s | Distancia: %.0f %s | Muestras: "
+    ImGui::Text("Vuelta %d | Tiempo: %s | Distancia: %.0f %s | Muestras: "
                 "%zu (Decimadas: %zu)",
-                lap_->lapNumber, lap_->lapTimeSeconds,
+                lap_->lapNumber, FormatLapTimeMmSsMs(lap_->lapTimeSeconds).c_str(),
                 DistMetersToDisplay(lap_->trackLengthMeters, unitSystem_),
                 distUnit, lap_->size(), decDist_.size());
     RenderSectionHelpButton("workbench_overview");

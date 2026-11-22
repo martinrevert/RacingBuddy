@@ -70,6 +70,11 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData& lap,
     out.frontLeftBumpstopDeflMm.resize(n, 0.0f);
     out.frontRightBumpstopDeflMm.resize(n, 0.0f);
     out.slipAngleDeg.resize(n, 0.0f);
+    out.vehicleSlipAngleBetaDeg.resize(n, 0.0f);
+    out.understeerGradientDeg.resize(n, 0.0f);
+    out.frontThermalDegradationRateCS.resize(n, 0.0f);
+    out.frontLongitudinalSlipRatio.resize(n, 0.0f);
+    out.rearLongitudinalSlipRatio.resize(n, 0.0f);
     out.trackMapX.resize(n, 0.0f);
     out.trackMapY.resize(n, 0.0f);
 
@@ -81,6 +86,21 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData& lap,
     double headingRad = 0.0;
     double x = 0.0;
     double y = 0.0;
+
+    float entryGradSum = 0.0f;
+    std::size_t entryGradCount = 0;
+    float midGradSum = 0.0f;
+    std::size_t midGradCount = 0;
+    float exitGradSum = 0.0f;
+    std::size_t exitGradCount = 0;
+
+    float thermalRateSum = 0.0f;
+    std::size_t thermalRateCount = 0;
+    std::array<float, 4> bestCornerGForPress{0.0f, 0.0f, 0.0f, 0.0f};
+    const bool hasPerSampleCarcass = (lap.tireCarcassMiddleTempC[0].size() == n && lap.tireCarcassMiddleTempC[1].size() == n);
+    const bool hasPerSamplePress = (lap.tireHotPressurePsi[0].size() == n);
+    const bool hasPerSampleWheel = (lap.hasWheelSpeedData && lap.wheelSpeedMs[0].size() == n && lap.wheelSpeedMs[2].size() == n);
+    out.hasEmpiricalTireModelData = hasPerSampleCarcass || hasPerSamplePress || hasPerSampleWheel;
 
     for (std::size_t i = 0; i < n; ++i) {
         const float flDefl = FiniteOr(i < lap.flShockDeflMm.size() ? lap.flShockDeflMm[i] : 0.0f);
@@ -97,17 +117,99 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData& lap,
             out.maxFrontBumpstopPenetrationMm = std::max(out.maxFrontBumpstopPenetrationMm, maxPair);
         }
 
-        // Front slip angle approximation: steerRoadRad - atan2(Vy + Lf*yaw, max(Vx, 1.0))
-        const float vx = std::max(1.0f, std::fabs(FiniteOr(i < lap.velocityXMs.size() ? lap.velocityXMs[i] : 0.0f,
-                                                           lap.speedKmh[i] / 3.6f)));
+        const float speedMs = std::max(1.0f, FiniteOr(i < lap.speedKmh.size() ? lap.speedKmh[i] : 0.0f) / 3.6f);
+        const float vx = std::max(1.0f, std::fabs(FiniteOr(i < lap.velocityXMs.size() ? lap.velocityXMs[i] : 0.0f, speedMs)));
         const float vy = FiniteOr(i < lap.velocityYMs.size() ? lap.velocityYMs[i] : 0.0f);
         const float yaw = FiniteOr(i < lap.yawRateRadS.size() ? lap.yawRateRadS[i] : 0.0f);
-        const float steerRoadRad = FiniteOr(i < lap.steerAngleDeg.size() ? lap.steerAngleDeg[i] : 0.0f) * kDegToRad / kSteeringRatio;
+        const float latG = FiniteOr(i < lap.latAccelG.size() ? lap.latAccelG[i] : 0.0f);
+        const float absLatG = std::fabs(latG);
+        const float brakePct = FiniteOr(i < lap.brakePct.size() ? lap.brakePct[i] : 0.0f);
+        const float throttlePct = FiniteOr(i < lap.throttlePct.size() ? lap.throttlePct[i] : 0.0f);
+        const float steerWheelDeg = FiniteOr(i < lap.steerAngleDeg.size() ? lap.steerAngleDeg[i] : 0.0f);
+        const float steerRoadRad = steerWheelDeg * kDegToRad / gr86::kSteeringRatio;
 
+        // Legacy front slip angle estimate preserved for existing telemetry views & tests
         const float lf = gr86::kWheelbaseMeters * 0.47f;
         const float velAngleRad = std::atan2(vy + lf * yaw, vx);
         const float slipRad = steerRoadRad - velAngleRad;
         out.slipAngleDeg[i] = std::isfinite(slipRad) ? (slipRad * kRadToDeg) : 0.0f;
+
+        // Derived Math Channel 1: Vehicle Slip Angle beta = atan(Vy / Vx)
+        const float betaDeg = std::atan2(vy, vx) * kRadToDeg;
+        out.vehicleSlipAngleBetaDeg[i] = std::isfinite(betaDeg) ? betaDeg : 0.0f;
+        if (absLatG > out.peakLateralGripG && speedMs > 8.0f) {
+            out.peakLateralGripG = absLatG;
+            out.optimalSlipAngleBetaDeg = std::fabs(out.vehicleSlipAngleBetaDeg[i]);
+        }
+
+        // Derived Math Channel 2: Front vs Rear Slip Angle (Ackermann Understeer/Oversteer Gradient)
+        // delta_US_OS = |SteeringWheelAngle / SteeringRatio| - |atan(Wheelbase * YawRate / Speed)|
+        const float ackermannDeg = std::atan(SafeDivide(gr86::kWheelbaseMeters * std::fabs(yaw), speedMs, 0.0f)) * kRadToDeg;
+        const float roadSteerAbsDeg = std::fabs(steerWheelDeg) / gr86::kSteeringRatio;
+        const float usGradDeg = (speedMs > 5.0f && absLatG > 0.25f) ? (roadSteerAbsDeg - ackermannDeg) : 0.0f;
+        out.understeerGradientDeg[i] = std::isfinite(usGradDeg) ? usGradDeg : 0.0f;
+        if (speedMs > 5.0f && absLatG > 0.35f) {
+            if (brakePct > 5.0f) {
+                entryGradSum += out.understeerGradientDeg[i];
+                ++entryGradCount;
+            } else if (throttlePct > 45.0f) {
+                exitGradSum += out.understeerGradientDeg[i];
+                ++exitGradCount;
+            } else {
+                midGradSum += out.understeerGradientDeg[i];
+                ++midGradCount;
+            }
+        }
+
+        // Derived Math Channel 3: Thermal Degradation Rate (dT/dt of front carcass CM when |LatAccel| > 0.5G)
+        if (i > 0 && hasPerSampleCarcass) {
+            const float dt = std::clamp(FiniteOr(lap.sampleTimeSec[i] - lap.sampleTimeSec[i - 1], 1.0f / 60.0f), 1e-3f, 0.5f);
+            if (absLatG > 0.5f) {
+                const float dFl = (lap.tireCarcassMiddleTempC[0][i] - lap.tireCarcassMiddleTempC[0][i - 1]) / dt;
+                const float dFr = (lap.tireCarcassMiddleTempC[1][i] - lap.tireCarcassMiddleTempC[1][i - 1]) / dt;
+                const float frontRate = std::max(dFl, dFr);
+                if (std::isfinite(frontRate) && std::fabs(frontRate) < 25.0f) {
+                    out.frontThermalDegradationRateCS[i] = frontRate;
+                    thermalRateSum += frontRate;
+                    ++thermalRateCount;
+                    if (frontRate > out.maxFrontThermalRateCS) {
+                        out.maxFrontThermalRateCS = frontRate;
+                        out.thermalHotspotDistMeters = (i < lap.lapDistMeters.size()) ? lap.lapDistMeters[i] : 0.0f;
+                    }
+                }
+            }
+            if (lap.hasSurfaceTempData && lap.tireSurfaceMiddleTempC[0].size() == n && lap.tireSurfaceMiddleTempC[1].size() == n) {
+                const float spikeFl = lap.tireSurfaceMiddleTempC[0][i] - lap.tireCarcassMiddleTempC[0][i];
+                const float spikeFr = lap.tireSurfaceMiddleTempC[1][i] - lap.tireCarcassMiddleTempC[1][i];
+                out.maxFrontSurfaceSpikeC = std::max({out.maxFrontSurfaceSpikeC, spikeFl, spikeFr});
+            }
+        }
+
+        // Peak-G empirical hot pressure mapping (LatAccel vs LFpress..RRpress)
+        if (hasPerSamplePress && speedMs > 8.0f) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                if (absLatG > bestCornerGForPress[c] && lap.tireHotPressurePsi[c][i] > 10.0f) {
+                    bestCornerGForPress[c] = absLatG;
+                    out.peakGripHotPressurePsi[c] = lap.tireHotPressurePsi[c][i];
+                }
+            }
+        }
+
+        // Longitudinal slip ratio from wheel speeds vs ground speed
+        if (hasPerSampleWheel && speedMs > 5.0f) {
+            const float avgFrontWheel = 0.5f * (lap.wheelSpeedMs[0][i] + lap.wheelSpeedMs[1][i]);
+            const float avgRearWheel = 0.5f * (lap.wheelSpeedMs[2][i] + lap.wheelSpeedMs[3][i]);
+            const float frontSlip = std::clamp((avgFrontWheel - speedMs) / speedMs, -1.0f, 1.0f);
+            const float rearSlip = std::clamp((avgRearWheel - speedMs) / speedMs, -1.0f, 1.0f);
+            out.frontLongitudinalSlipRatio[i] = frontSlip;
+            out.rearLongitudinalSlipRatio[i] = rearSlip;
+            if (brakePct > 10.0f) {
+                out.peakBrakingSlipRatio = std::max(out.peakBrakingSlipRatio, -frontSlip);
+            }
+            if (throttlePct > 30.0f) {
+                out.peakTractionSlipRatio = std::max(out.peakTractionSlipRatio, rearSlip);
+            }
+        }
 
         // 2D Track Map integration
         if (i > 0) {
@@ -120,6 +222,26 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData& lap,
         out.trackMapX[i] = static_cast<float>(x);
         out.trackMapY[i] = static_cast<float>(y);
     }
+
+    // Over-slip dropoff %: cornering samples where |beta| exceeds peak-grip beta + 1.5 deg
+    std::size_t corneringSamples = 0;
+    std::size_t overSlipSamples = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const float absLatG = std::fabs(FiniteOr(i < lap.latAccelG.size() ? lap.latAccelG[i] : 0.0f));
+        if (absLatG > 0.50f) {
+            ++corneringSamples;
+            if (std::fabs(out.vehicleSlipAngleBetaDeg[i]) > (out.optimalSlipAngleBetaDeg + 1.5f) &&
+                absLatG < out.peakLateralGripG * 0.92f) {
+                ++overSlipSamples;
+            }
+        }
+    }
+    out.overSlipDropoffPct = SafeDivide(static_cast<float>(overSlipSamples) * 100.0f,
+                                        static_cast<float>(corneringSamples), 0.0f);
+    out.meanEntryUndersteerGradDeg = SafeDivide(entryGradSum, static_cast<float>(entryGradCount), 0.0f);
+    out.meanMidUndersteerGradDeg = SafeDivide(midGradSum, static_cast<float>(midGradCount), 0.0f);
+    out.meanExitUndersteerGradDeg = SafeDivide(exitGradSum, static_cast<float>(exitGradCount), 0.0f);
+    out.meanCorneringThermalRateCS = SafeDivide(thermalRateSum, static_cast<float>(thermalRateCount), 0.0f);
 
     // Apply linear drift correction for closed-loop circuit visualization
     if (n > 2) {

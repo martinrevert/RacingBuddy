@@ -1,6 +1,7 @@
 #include "ai/llm_advisor.hpp"
 #include "audio/ptt_controller.hpp"
 #include "audio/tts_engine.hpp"
+#include "audio/voice_backends_advanced.hpp"
 #include "core/input_manager.hpp"
 #include "core/irsdk_client.hpp"
 #include "core/logger.hpp"
@@ -34,6 +35,23 @@ std::filesystem::path GetUserDataDirectory() {
         return p / "RacingBuddy";
     }
     return std::filesystem::current_path() / "data";
+}
+
+std::filesystem::path ResolveAudioAssetsDirectory(const std::filesystem::path& userDir) {
+    std::error_code ec;
+    wchar_t exeBuf[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        const auto exeAudioDir = std::filesystem::path(exeBuf).parent_path() / "assets" / "audio";
+        if (std::filesystem::exists(exeAudioDir, ec)) {
+            return exeAudioDir;
+        }
+    }
+    const auto cwdAudioDir = std::filesystem::current_path(ec) / "assets" / "audio";
+    if (!ec && std::filesystem::exists(cwdAudioDir, ec)) {
+        return cwdAudioDir;
+    }
+    return userDir / "assets" / "audio";
 }
 
 void AttachParentConsoleForCli() noexcept {
@@ -178,8 +196,11 @@ int main(int argc, char* argv[]) {
     RB_LOG_INFO("DirectInput8 initialized ({} wheel/joystick device(s) detected)",
                 inputManager.GetConnectedJoysticks().size());
 
+    const auto assetsAudioDir = ResolveAudioAssetsDirectory(userDir);
+
     rb::ui::UIController ui;
     ui.Initialize(&repo, userDir / "hud_layout.json", settingsPath, &inputManager, startInOverlaysFlag);
+    ui.SetAudioAssetsDir(assetsAudioDir);
     if (cliLogLevelProvided && !invalidCliLevel) {
         rb::SetLogLevel(initialLevel);
     }
@@ -189,13 +210,32 @@ int main(int argc, char* argv[]) {
     rb::audio::PttController pttController;
     rb::ai::LlmAdvisor pttAdvisor;
 
+    bool lastPreferPiper = ui.Settings().preferPiperTts;
+    bool lastPreferWhisper = ui.Settings().preferWhisperStt;
+    std::string lastGeminiApiKey = ui.Settings().geminiApiKey;
+    std::string lastGeminiModel = ui.Settings().geminiModel;
+
     if (connectLiveIrSdk) {
         const auto& cfg = ui.Settings();
+        auto ttsBackend = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, cfg.preferPiperTts);
+        auto sttBackend = rb::audio::CreatePreferredSttBackend(assetsAudioDir, cfg.preferWhisperStt);
+        const std::string ttsName(ttsBackend->Name());
+        const std::string sttName(sttBackend->Name());
+        RB_LOG_INFO("Voice backends initialized (assets='{}'): TTS='{}', STT='{}'",
+                    assetsAudioDir.string(), ttsName, sttName);
+
         pipeline.Start(std::make_unique<rb::LiveIrSdkSource>());
-        ttsEngine.Start(&pipeline, nullptr, cfg.audioDuckingEnabled, cfg.audioDuckingAttenuation);
-        pttController.Start(&pipeline, &pttAdvisor, &ttsEngine, nullptr,
+        ttsEngine.Start(&pipeline, std::move(ttsBackend), cfg.audioDuckingEnabled, cfg.audioDuckingAttenuation);
+        pttController.SetGeminiApiKey(cfg.geminiApiKey);
+        pttController.SetGeminiModel(cfg.geminiModel);
+        pttController.Start(&pipeline, &pttAdvisor, &ttsEngine, std::move(sttBackend),
                             cfg.pushToTalkBinding.virtualKey,
                             [&inputManager]() { return inputManager.IsPushToTalkHeldAtomic(); });
+        ui.SetActiveVoiceBackends(ttsName, sttName);
+    } else {
+        auto probeTts = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, ui.Settings().preferPiperTts);
+        auto probeStt = rb::audio::CreatePreferredSttBackend(assetsAudioDir, ui.Settings().preferWhisperStt);
+        ui.SetActiveVoiceBackends(std::string(probeTts->Name()), std::string(probeStt->Name()));
     }
 
     rb::TelemetrySnapshot snapshot{};
@@ -210,6 +250,30 @@ int main(int argc, char* argv[]) {
 
         const auto& cfg = ui.Settings();
         ttsEngine.SetDuckingConfig(cfg.audioDuckingEnabled, cfg.audioDuckingAttenuation);
+        if (cfg.geminiApiKey != lastGeminiApiKey) {
+            lastGeminiApiKey = cfg.geminiApiKey;
+            pttController.SetGeminiApiKey(cfg.geminiApiKey);
+        }
+        if (cfg.geminiModel != lastGeminiModel) {
+            lastGeminiModel = cfg.geminiModel;
+            pttController.SetGeminiModel(cfg.geminiModel);
+        }
+
+        const bool voiceReloadRequested = ui.ConsumeVoiceReloadRequest();
+        if (voiceReloadRequested || cfg.preferPiperTts != lastPreferPiper || cfg.preferWhisperStt != lastPreferWhisper) {
+            lastPreferPiper = cfg.preferPiperTts;
+            lastPreferWhisper = cfg.preferWhisperStt;
+            auto newTts = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, cfg.preferPiperTts);
+            auto newStt = rb::audio::CreatePreferredSttBackend(assetsAudioDir, cfg.preferWhisperStt);
+            const std::string ttsName(newTts->Name());
+            const std::string sttName(newStt->Name());
+            RB_LOG_INFO("Voice backends reloaded: TTS='{}', STT='{}'", ttsName, sttName);
+            if (connectLiveIrSdk) {
+                ttsEngine.SetBackend(std::move(newTts));
+                pttController.SetBackend(std::move(newStt));
+            }
+            ui.SetActiveVoiceBackends(ttsName, sttName);
+        }
 
         rb::ActionPollResult actions{};
         if (!ui.IsCapturingShortcut()) {

@@ -24,6 +24,9 @@ config.json
 *.log
 .env
 
+# Local runtime assets (Piper TTS, Whisper STT, fonts)
+/assets/
+
 # IDE files
 *.user
 *.suo

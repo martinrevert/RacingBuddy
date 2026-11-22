@@ -20,6 +20,47 @@ namespace {
     return out;
 }
 
+[[nodiscard]] std::string EnsureValidUtf8(std::string_view raw) {
+    std::string out;
+    out.reserve(raw.size() + 8);
+    std::size_t i = 0;
+    while (i < raw.size()) {
+        const auto c = static_cast<unsigned char>(raw[i]);
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+            ++i;
+            continue;
+        }
+        // Check valid multi-byte UTF-8 sequences
+        if ((c & 0xE0) == 0xC0 && i + 1 < raw.size() &&
+            (static_cast<unsigned char>(raw[i + 1]) & 0xC0) == 0x80 && c >= 0xC2) {
+            out.append(raw.substr(i, 2));
+            i += 2;
+            continue;
+        }
+        if ((c & 0xF0) == 0xE0 && i + 2 < raw.size() &&
+            (static_cast<unsigned char>(raw[i + 1]) & 0xC0) == 0x80 &&
+            (static_cast<unsigned char>(raw[i + 2]) & 0xC0) == 0x80) {
+            out.append(raw.substr(i, 3));
+            i += 3;
+            continue;
+        }
+        if ((c & 0xF8) == 0xF0 && i + 3 < raw.size() &&
+            (static_cast<unsigned char>(raw[i + 1]) & 0xC0) == 0x80 &&
+            (static_cast<unsigned char>(raw[i + 2]) & 0xC0) == 0x80 &&
+            (static_cast<unsigned char>(raw[i + 3]) & 0xC0) == 0x80 && c <= 0xF4) {
+            out.append(raw.substr(i, 4));
+            i += 4;
+            continue;
+        }
+        // Fallback: iRacing YAML uses Latin-1 / Windows-1252 (e.g. 0xFC -> 'ü')
+        out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+        out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+        ++i;
+    }
+    return out;
+}
+
 [[nodiscard]] float ParseLeadingFloat(std::string_view text, float fallback = 0.0f) noexcept {
     if (text.empty()) return fallback;
     std::string copy(text);
@@ -195,12 +236,12 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
         if (const YAML::Node weekend = root["WeekendInfo"]; weekend && weekend.IsMap()) {
             if (weekend["TrackID"]) meta.track.trackId = weekend["TrackID"].as<int64_t>(0);
             if (weekend["TrackDisplayName"]) {
-                meta.track.trackName = weekend["TrackDisplayName"].as<std::string>("");
+                meta.track.trackName = EnsureValidUtf8(weekend["TrackDisplayName"].as<std::string>(""));
             } else if (weekend["TrackName"]) {
-                meta.track.trackName = weekend["TrackName"].as<std::string>("");
+                meta.track.trackName = EnsureValidUtf8(weekend["TrackName"].as<std::string>(""));
             }
             if (weekend["TrackConfigName"]) {
-                meta.track.trackConfig = weekend["TrackConfigName"].as<std::string>("");
+                meta.track.trackConfig = EnsureValidUtf8(weekend["TrackConfigName"].as<std::string>(""));
             }
             if (weekend["TrackLength"]) {
                 meta.track.trackLengthMeters = ParseLengthMeters(weekend["TrackLength"].as<std::string>("0 m"));
@@ -218,8 +259,8 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
             if (const YAML::Node drivers = driverInfo["Drivers"]; drivers && drivers.IsSequence()) {
                 for (const auto& drv : drivers) {
                     if (drv["CarIdx"] && drv["CarIdx"].as<int>(-1) == playerIdx) {
-                        meta.carPath = drv["CarPath"] ? drv["CarPath"].as<std::string>("") : "";
-                        meta.carScreenName = drv["CarScreenName"] ? drv["CarScreenName"].as<std::string>("") : "";
+                        meta.carPath = drv["CarPath"] ? EnsureValidUtf8(drv["CarPath"].as<std::string>("")) : "";
+                        meta.carScreenName = drv["CarScreenName"] ? EnsureValidUtf8(drv["CarScreenName"].as<std::string>("")) : "";
                         break;
                     }
                 }
@@ -270,11 +311,25 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                     if (rear["FuelLevel"]) meta.setup.fuelLevelLiters = ParseFuelLiters(rear["FuelLevel"].as<std::string>(), 25.0f);
                 }
 
+                auto parseWeightLbs = [](std::string_view text, float fallback) noexcept {
+                    const float val = ParseLeadingFloat(text, fallback);
+                    const std::string lower = ToLowerAscii(text);
+                    if (lower.find("kg") != std::string::npos) return val * 2.2046226f;
+                    if (lower.find("n") != std::string::npos && lower.find("in") == std::string::npos) return val * 0.2248089f;
+                    return val;
+                };
+
                 if (const YAML::Node lf = chassis["LeftFront"]; lf && lf.IsMap()) {
                     ParseTireCornerNode(lf, 0, meta.setup);
+                    if (lf["CornerWeight"]) meta.setup.cornerWeightLbs[0] = parseWeightLbs(lf["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[0]);
+                    if (lf["RideHeight"]) meta.setup.rideHeightMm[0] = ParseDistanceMm(lf["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[0]);
                     if (lf["Camber"]) meta.setup.frontCamberDeg = ParseLeadingFloat(lf["Camber"].as<std::string>(), -3.2f);
                     if (lf["ToeIn"]) meta.setup.frontToeInMm = ParseDistanceMm(lf["ToeIn"].as<std::string>(), meta.setup.frontToeInMm);
-                    if (lf["SpringPerchOffset"]) meta.setup.frontSpringPerchOffsetMm = ParseDistanceMm(lf["SpringPerchOffset"].as<std::string>(), 0.0f);
+                    if (lf["SpringPerchOffset"]) {
+                        const float mm = ParseDistanceMm(lf["SpringPerchOffset"].as<std::string>(), meta.setup.cornerSpringPerchOffsetMm[0]);
+                        meta.setup.frontSpringPerchOffsetMm = mm;
+                        meta.setup.cornerSpringPerchOffsetMm[0] = mm;
+                    }
                     if (lf["SpringRate"]) meta.setup.frontSpringRateNmm = ParseSpringRateNmm(lf["SpringRate"].as<std::string>(), meta.setup.frontSpringRateNmm);
                     if (lf["BumpRubberLength"]) meta.setup.frontBumpRubberLengthMm = ParseDistanceMm(lf["BumpRubberLength"].as<std::string>(), 20.0f);
                     if (lf["BumpRubberGap"]) meta.setup.frontBumpRubberLengthMm = ParseDistanceMm(lf["BumpRubberGap"].as<std::string>(), meta.setup.frontBumpRubberLengthMm);
@@ -287,12 +342,21 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                 }
                 if (const YAML::Node rf = chassis["RightFront"]; rf && rf.IsMap()) {
                     ParseTireCornerNode(rf, 1, meta.setup);
+                    if (rf["CornerWeight"]) meta.setup.cornerWeightLbs[1] = parseWeightLbs(rf["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[1]);
+                    if (rf["RideHeight"]) meta.setup.rideHeightMm[1] = ParseDistanceMm(rf["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[1]);
+                    if (rf["SpringPerchOffset"]) meta.setup.cornerSpringPerchOffsetMm[1] = ParseDistanceMm(rf["SpringPerchOffset"].as<std::string>(), meta.setup.cornerSpringPerchOffsetMm[1]);
                 }
                 if (const YAML::Node lr = chassis["LeftRear"]; lr && lr.IsMap()) {
                     ParseTireCornerNode(lr, 2, meta.setup);
+                    if (lr["CornerWeight"]) meta.setup.cornerWeightLbs[2] = parseWeightLbs(lr["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[2]);
+                    if (lr["RideHeight"]) meta.setup.rideHeightMm[2] = ParseDistanceMm(lr["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[2]);
                     if (lr["Camber"]) meta.setup.rearCamberDeg = ParseLeadingFloat(lr["Camber"].as<std::string>(), -2.8f);
                     if (lr["ToeIn"]) meta.setup.rearToeInMm = std::max(0.0f, ParseDistanceMm(lr["ToeIn"].as<std::string>(), meta.setup.rearToeInMm));
-                    if (lr["SpringPerchOffset"]) meta.setup.rearSpringPerchOffsetMm = ParseDistanceMm(lr["SpringPerchOffset"].as<std::string>(), 0.0f);
+                    if (lr["SpringPerchOffset"]) {
+                        const float mm = ParseDistanceMm(lr["SpringPerchOffset"].as<std::string>(), meta.setup.cornerSpringPerchOffsetMm[2]);
+                        meta.setup.rearSpringPerchOffsetMm = mm;
+                        meta.setup.cornerSpringPerchOffsetMm[2] = mm;
+                    }
                     if (lr["SpringRate"]) meta.setup.rearSpringRateNmm = ParseSpringRateNmm(lr["SpringRate"].as<std::string>(), meta.setup.rearSpringRateNmm);
                     if (lr["BumpStiffness"]) meta.setup.rearBumpClicks = static_cast<int8_t>(lr["BumpStiffness"].as<int>(meta.setup.rearBumpClicks));
                     if (lr["LsCompDamping"]) meta.setup.rearBumpClicks = static_cast<int8_t>(lr["LsCompDamping"].as<int>(meta.setup.rearBumpClicks));
@@ -303,6 +367,9 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                 }
                 if (const YAML::Node rr = chassis["RightRear"]; rr && rr.IsMap()) {
                     ParseTireCornerNode(rr, 3, meta.setup);
+                    if (rr["CornerWeight"]) meta.setup.cornerWeightLbs[3] = parseWeightLbs(rr["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[3]);
+                    if (rr["RideHeight"]) meta.setup.rideHeightMm[3] = ParseDistanceMm(rr["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[3]);
+                    if (rr["SpringPerchOffset"]) meta.setup.cornerSpringPerchOffsetMm[3] = ParseDistanceMm(rr["SpringPerchOffset"].as<std::string>(), meta.setup.cornerSpringPerchOffsetMm[3]);
                 }
             }
 

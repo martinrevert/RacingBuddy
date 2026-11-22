@@ -191,6 +191,18 @@ Result<AppSettings> LoadAppSettingsFile(const std::filesystem::path& filePath) {
         cfg.audioDuckingAttenuation = std::clamp(ReadFloatOr(root, "audio_ducking_attenuation", cfg.audioDuckingAttenuation), 0.1f, 1.0f);
         cfg.preferPiperTts = ReadBoolOr(root, "prefer_piper_tts", cfg.preferPiperTts);
         cfg.preferWhisperStt = ReadBoolOr(root, "prefer_whisper_stt", cfg.preferWhisperStt);
+        cfg.aiProviderIndex = std::clamp(ReadIntOr(root, "ai_provider_index", cfg.aiProviderIndex), 0, 1);
+        cfg.ollamaModel = ReadStrOr(root, "ollama_model", cfg.ollamaModel);
+        if (cfg.ollamaModel.empty()) cfg.ollamaModel = "qwen2.5:7b";
+        cfg.ollamaEndpoint = ReadStrOr(root, "ollama_endpoint", cfg.ollamaEndpoint);
+        if (cfg.ollamaEndpoint.empty()) cfg.ollamaEndpoint = "http://127.0.0.1:11434/api/chat";
+        cfg.ollamaTimeoutSec = std::clamp(ReadIntOr(root, "ollama_timeout_sec", cfg.ollamaTimeoutSec), 10, 120);
+        cfg.geminiApiKey = ReadStrOr(root, "gemini_api_key", "");
+        cfg.geminiModel = ReadStrOr(root, "gemini_model", cfg.geminiModel);
+        if (cfg.geminiModel.empty()) {
+            cfg.geminiModel = "gemini-3.5-flash-lite";
+        }
+        cfg.geminiTimeoutSec = std::clamp(ReadIntOr(root, "gemini_timeout_sec", cfg.geminiTimeoutSec), 10, 120);
         return cfg;
     } catch (...) {
         return ErrorCode::ParseError;
@@ -216,7 +228,14 @@ Result<void> SaveAppSettingsFile(const std::filesystem::path& filePath,
        << "  \"audio_ducking_enabled\": " << (settings.audioDuckingEnabled ? "true" : "false") << ",\n"
        << "  \"audio_ducking_attenuation\": " << std::clamp(settings.audioDuckingAttenuation, 0.1f, 1.0f) << ",\n"
        << "  \"prefer_piper_tts\": " << (settings.preferPiperTts ? "true" : "false") << ",\n"
-       << "  \"prefer_whisper_stt\": " << (settings.preferWhisperStt ? "true" : "false") << "\n"
+       << "  \"prefer_whisper_stt\": " << (settings.preferWhisperStt ? "true" : "false") << ",\n"
+       << "  \"ai_provider_index\": " << std::clamp(settings.aiProviderIndex, 0, 1) << ",\n"
+       << "  \"ollama_model\": \"" << JsonEscape(settings.ollamaModel.empty() ? std::string("qwen2.5:7b") : settings.ollamaModel) << "\",\n"
+       << "  \"ollama_endpoint\": \"" << JsonEscape(settings.ollamaEndpoint.empty() ? std::string("http://127.0.0.1:11434/api/chat") : settings.ollamaEndpoint) << "\",\n"
+       << "  \"ollama_timeout_sec\": " << std::clamp(settings.ollamaTimeoutSec, 10, 120) << ",\n"
+       << "  \"gemini_api_key\": \"" << JsonEscape(settings.geminiApiKey) << "\",\n"
+       << "  \"gemini_model\": \"" << JsonEscape(settings.geminiModel.empty() ? std::string("gemini-3.5-flash-lite") : settings.geminiModel) << "\",\n"
+       << "  \"gemini_timeout_sec\": " << std::clamp(settings.geminiTimeoutSec, 10, 120) << "\n"
        << "}\n";
 
     std::ofstream out(filePath, std::ios::binary | std::ios::trunc);

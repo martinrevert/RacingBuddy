@@ -42,8 +42,11 @@ public:
     void SetHotkeyVirtualKey(int vk) noexcept { pttVirtualKey_.store(vk, std::memory_order_relaxed); }
     void SetCustomHeldQuery(std::function<bool()> fn) { customPttHeldFn_ = std::move(fn); }
     void SetContext(TelemetryRecording recording, TelemetryAnalysisResult analysis, SetupDiagnosticReport setup);
+    void SetGeminiApiKey(std::string apiKey);
+    void SetGeminiModel(std::string model);
 
     [[nodiscard]] bool IsPttActive() const noexcept { return pttActive_.load(std::memory_order_acquire); }
+    [[nodiscard]] std::string ActiveBackendName() const;
 
 private:
     void WorkerLoop();
@@ -58,6 +61,8 @@ private:
     TelemetryRecording recording_;
     TelemetryAnalysisResult analysis_;
     SetupDiagnosticReport setupReport_;
+    std::string geminiApiKey_;
+    std::string geminiModel_ = "gemini-3.5-flash-lite";
 
     std::atomic<int> pttVirtualKey_{0x77}; // VK_F8
     std::function<bool()> customPttHeldFn_;

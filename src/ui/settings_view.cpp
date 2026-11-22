@@ -1,9 +1,25 @@
 #include "ui/settings_view.hpp"
+#include "ai/llm_advisor.hpp"
 #include "ui/help_widget.hpp"
 
 #include <imgui.h>
+#include <windows.h>
+#include <shellapi.h>
+
+#include <cstdio>
+#include <filesystem>
 
 namespace rb::ui {
+namespace {
+
+void OpenOrCreateDirectoryInExplorer(const std::filesystem::path& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    const std::wstring wdir = dir.wstring();
+    ShellExecuteW(nullptr, L"open", wdir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+} // namespace
 
 void SettingsView::RenderShortcutRow(const char* label,
                                      const char* hint,
@@ -208,9 +224,77 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
     }
     if (ImGui::Checkbox("Usar Piper ONNX local para TTS si hay modelo en assets/audio/piper", &settings.preferPiperTts)) {
         result.settingsChanged = true;
+        result.reloadVoiceBackends = true;
     }
     if (ImGui::Checkbox("Usar whisper.cpp local para STT si hay modelo en assets/audio/whisper", &settings.preferWhisperStt)) {
         result.settingsChanged = true;
+        result.reloadVoiceBackends = true;
+    }
+
+    const bool piperActive = activeTtsBackend_.find("Piper") != std::string::npos;
+    const bool whisperActive = activeSttBackend_.find("whisper") != std::string::npos;
+    ImGui::TextColored(piperActive ? ImVec4(0.30f, 0.90f, 0.45f, 1.0f) : ImVec4(0.75f, 0.78f, 0.82f, 1.0f),
+                       "TTS activo: %s", activeTtsBackend_.c_str());
+    ImGui::SameLine(0.0f, 18.0f);
+    ImGui::TextColored(whisperActive ? ImVec4(0.30f, 0.90f, 0.45f, 1.0f) : ImVec4(0.75f, 0.78f, 0.82f, 1.0f),
+                       "STT activo: %s", activeSttBackend_.c_str());
+
+    const std::filesystem::path baseAudioDir =
+        assetsAudioDir_.empty() ? (std::filesystem::current_path() / "assets" / "audio") : assetsAudioDir_;
+    if (ImGui::SmallButton("Abrir carpeta Piper")) {
+        OpenOrCreateDirectoryInExplorer(baseAudioDir / "piper");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Abrir carpeta Whisper")) {
+        OpenOrCreateDirectoryInExplorer(baseAudioDir / "whisper");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Recargar modelos")) {
+        result.reloadVoiceBackends = true;
+    }
+    ImGui::TextDisabled("Carpeta modelos: %s", baseAudioDir.string().c_str());
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "ASISTENTE AI (GOOGLE GEMINI)");
+    if (!geminiKeySynced_) {
+        std::snprintf(geminiKeyBuf_, sizeof(geminiKeyBuf_), "%s", settings.geminiApiKey.c_str());
+        geminiKeySynced_ = true;
+    }
+    const ImGuiInputTextFlags keyFlags = showGeminiKey_ ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_Password;
+    ImGui::SetNextItemWidth(340.0f);
+    if (ImGui::InputText("Gemini API Key", geminiKeyBuf_, sizeof(geminiKeyBuf_), keyFlags)) {
+        std::string trimmed(geminiKeyBuf_);
+        while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t' || trimmed.front() == '\r' || trimmed.front() == '\n')) {
+            trimmed.erase(trimmed.begin());
+        }
+        while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t' || trimmed.back() == '\r' || trimmed.back() == '\n')) {
+            trimmed.pop_back();
+        }
+        if (trimmed != settings.geminiApiKey) {
+            settings.geminiApiKey = trimmed;
+            result.settingsChanged = true;
+        }
+    }
+    ImGui::SameLine();
+    ImGui::Checkbox("Mostrar", &showGeminiKey_);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Limpiar##GeminiKey")) {
+        geminiKeyBuf_[0] = '\0';
+        if (!settings.geminiApiKey.empty()) {
+            settings.geminiApiKey.clear();
+            result.settingsChanged = true;
+        }
+    }
+    if (!settings.geminiApiKey.empty()) {
+        ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f),
+                           "Clave guardada localmente en settings.json (tiene prioridad sobre GEMINI_API_KEY).");
+    } else if (!ai::LlmAdvisor::ResolveGeminiApiKey(ai::LlmConfig{}).empty()) {
+        ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f),
+                           "Usando variable de entorno GEMINI_API_KEY del sistema.");
+    } else {
+        ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f),
+                           "Sin clave configurada (pegala aqui o define GEMINI_API_KEY en Windows).");
     }
 
     ImGui::End();

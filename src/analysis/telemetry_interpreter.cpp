@@ -511,36 +511,35 @@ const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary() noexcept {
         },
         {
             "setup_balance",
-            "Diagnostico Determinista de Suspension y Balance por Fases",
-            "Desglosa como se comporta mecanica y aerodinamicamente el GR86 en Entrada de curva, Apoyo (Mid-Corner), Salida, Alta Velocidad (>125 km/h) y trabajo de Amortiguadores.",
-            "Cada porcentaje indica la fraccion de muestras de esa fase donde la guiñada (Yaw) y el angulo de deriva muestran subviraje ('Sub') o sobreviraje ('Sob'). "
-            "Debajo se muestra la asimetria de amortiguadores en baja velocidad y la penetracion maxima de topes delanteros.",
-            "- Subviraje >12% en Entrada o Asimetria F > +18%: ablandar Front Bump Stiffness (- clics).\n"
-            "- Sobreviraje >12% en Entrada o Asimetria R < -18%: endurecer Rear Rebound Stiffness (+ clics).\n"
-            "- Subviraje en Apoyo >12%: ablandar Front ARB (Stiff -> Soft) o reducir Front Bump Rubber si hay tope.\n"
-            "- Sobreviraje en Salida >12%: ablandar Rear Spring Rate o Rear ARB.",
-            "Si detectas subviraje en Entrada y en Apoyo al mismo tiempo pero el reporte advierte 'aceleracion prematura', corrige primero esperar al vertice con el acelerador antes de tocar la barra estabilizadora delantera."
+            "Diagnostico Determinista, Vision Sistemica (% RSD) y 6 Secciones del Garaje",
+            "Evalua el auto como un sistema acoplado combinando Barras ARB, Muelles, Perch Offsets/Rake, Topes Delanteros, Amortiguadores, Alineacion, Aleron y Diales F8.",
+            "1) Revisa '% RSD Delantero' (porcentaje de rigidez al rolido delante vs atras sumando Barras + Muelles + Topes) y la Matriz Sistemica por Fase para comprobar que no se sobreacumule subviraje o sobreviraje.\n"
+            "2) Revisa los 3 canales matematicos empiricos (Beta optimo vs Pico G, Gradiente Ackermann +Sub/-Sob y degradacion termica dT/dt).\n"
+            "3) Revisa la Auditoria de las 6 Secciones del Garaje para saber exactamente que funciona bien y que variar en esa vuelta.",
+            "- Subviraje en Entrada: bajar Front Bump Stiffness (-2 clics) o subir Rear Rebound (+2 clics).\n"
+            "- Sobreviraje en Entrada (Manual GR86 V2): bajar Rear Rebound (-2 clics, mayor resistencia a expandirse al frenar) y subir Rear Perch Offset (+1.0 mm L+R).\n"
+            "- Sobreviraje en Salida: ablandar Rear Spring Rate y subir Rear Bump (+2 clics para traccion).\n"
+            "- Subviraje en Salida: subir Front Rebound (+2 clics, menor resistencia a expandirse = mas agarre delantero) y bajar Rear Bump (-2 clics).",
+            "Si el panel sistemico marca alerta de acumulacion (>12% neto en una fase), aplica primero Paso 1 (Tope/Barras/Presiones), da 3 vueltas limpias y luego aplica Paso 2 (Muelles/Amortiguadores/Perch) solo si aun falta ajuste."
         },
         {
             "setup_tires",
-            "Calculador de Presion en Frio (Meta 30.0 psi) y Temperaturas OMI",
-            "Calcula automaticamente la presion exacta en frio que debes poner en boxes para estabilizar el neumatico del GR86 en su ventana optima de 30.0 psi (207 kPa) en caliente.",
-            "Lee las 4 columnas (Front Left, Front Right, Rear Left, Rear Right): veras 'Frio' actual, 'Cal' final leida en el .ibt/stint, 'Sugerida' en verde para el garaje, y las temperaturas OMI (Outer / Middle / Inner en Celsius).",
-            "- Formula: Frio_Objetivo = Frio_Actual + (30.0 - Caliente_Actual).\n"
-            "- dTp = T_M - (T_O + T_I)/2: positivo (> +2.5 C) indica centro abombado por sobrepresion; negativo (< -2.5 C) indica subpresion.\n"
-            "- dTc = T_I - T_O: diferencia de camber; en el GR86 el rango sano esta entre +6 C y +15 C mas caliente por dentro que por fuera.",
-            "En tandas de 3-5 vueltas la presion sigue subiendo ligeramente hasta estabilizar a las 6-8 vueltas; ajusta la presion 'Sugerida' verde cuando hagas stints constantes y vigila si dTc supera +15 C para reducir un paso la caida negativa."
+            "Calculador de Presion en Frio (Meta 30.0 psi) y Gradiente Lineal OMI / IMO",
+            "Evalua presiones en frio hacia 30.0 psi (207 kPa), ventana termica optima de iRacing (85-105 C) y gradiente lineal de las 3 zonas OMI (izquierda) / IMO (derecha).",
+            "En las ruedas izquierdas (LF/LR) se lee O M I (Exterior/Centro/Interior) y en las derechas (RF/RR) I M O (Interior/Centro/Exterior), igual que en el garaje de iRacing.",
+            "- Ventana termica ideal T_avg: 85 C a 105 C (185-221 F). En clasificacion el agarre maximo llega cerca de 100 C; en carrera evita superar los 100 C para conservar vida util.\n"
+            "- Gradiente lineal suave: el centro T_M debe quedar a mitad de camino entre Exterior e Interior (T_M ~= (T_O + T_I)/2). Centro mas caliente que bordes = bajar presion inicial; centro mas frio = subir presion inicial.\n"
+            "- Regla de caida (7 C): la parte interior debe ser la mas caliente (T_I > T_O), pero la diferencia T_I - T_O no debe superar los 7 C.",
+            "Usa siempre las temperaturas de carcasa (CL/CM/CR) y vigila la tasa dT/dt en curva (>0.5 G) para detectar que curva especifica esta cocinando tus neumaticos delanteros."
         },
         {
             "ai_terminal",
-            "Ingeniero de Pista AI (Ollama Local / Google Gemini)",
-            "Asistente conversacional que combina tus metricas reales de la vuelta, el analisis pedagogico y el reporte del GR86 bajo un Guardrail mecanico estricto.",
-            "1) Elige 'Ollama (Local Loopback)' si corres modelos locales (ej. qwen2.5:7b) o 'Google Gemini API' si definiste GEMINI_API_KEY en tu entorno.\n"
-            "2) Usa los botones rapidos ('Resumen de Tanda', 'Analisis de Frenada', 'Presiones Carrera') o escribe cualquier consulta abajo y pulsa Enviar.\n"
-            "3) Tambien funciona con voz en cabina asignando un boton Push-to-Talk en Settings.",
-            "Si el proveedor LLM no esta accesible o supera el timeout de 10 segundos, el sistema responde de inmediato con un resumen determinista de Nivel 1 usando tus datos reales sin congelar la app.\n"
-            "Cualquier propuesta del LLM que intente cambiar Brake Bias o agregar ajustes ilegales del GR86 es bloqueada automaticamente y marcada en rojo.",
-            "Usa la terminal AI en boxes para preguntar prioridades de cambios tras analizar la Estacion de Telemetria y el Setup."
+            "Ingeniero de Pista AI (Ollama Local / Google Gemini con Dossier Sistemico)",
+            "Asistente de ingenieria senior que recibe el Dossier Sistemico completo (6 secciones del garaje, % RSD, 3 canales matematicos derivados, OMI/IMO y evolucion del stint) bajo Guardrail mecanico GR86.",
+            "1) Elige 'Ollama (Local Loopback)' o 'Google Gemini API' (puedes cargar tu clave y modelo en Settings / panel AI).\n"
+            "2) Pregunta por causas raiz cruzadas, compromisos entre curva lenta y rapida, estrategia Paso 1 vs Paso 2 o ajustes F8 (ABS/TC).",
+            "Si el LLM no responde en 10 segundos, entra el Fallback Determinista Nivel 1 sin congelar la app. Toda propuesta ilegal (Brake Bias, Rear Bump Rubber, Rear Toe-out) es bloqueada automaticamente.",
+            "Pidele al ingeniero AI que contraste tus metricas de Beta, Gradiente Ackermann y dT/dt para decidir si el limite actual es tecnica de conduccion o balance mecanico."
         },
         {
             "settings_panel",

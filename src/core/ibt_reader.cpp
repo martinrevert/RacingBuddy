@@ -53,7 +53,9 @@ struct IbtFieldMap {
     std::array<VarField, 4> shockVel;
     std::array<VarField, 4> tirePress;
     std::array<std::array<VarField, 3>, 4> tireTemp;
+    std::array<std::array<VarField, 3>, 4> tireSurfaceTemp;
     std::array<std::array<VarField, 3>, 4> tireWear;
+    std::array<VarField, 4> wheelSpeed;
 };
 
 void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
@@ -98,10 +100,10 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
     else if (name == "RFshockVel") map.shockVel[1] = field;
     else if (name == "LRshockVel") map.shockVel[2] = field;
     else if (name == "RRshockVel") map.shockVel[3] = field;
-    else if (name == "LFpressure") map.tirePress[0] = field;
-    else if (name == "RFpressure") map.tirePress[1] = field;
-    else if (name == "LRpressure") map.tirePress[2] = field;
-    else if (name == "RRpressure") map.tirePress[3] = field;
+    else if (name == "LFpressure" || name == "LFpress") map.tirePress[0] = field;
+    else if (name == "RFpressure" || name == "RFpress") map.tirePress[1] = field;
+    else if (name == "LRpressure" || name == "LRpress") map.tirePress[2] = field;
+    else if (name == "RRpressure" || name == "RRpress") map.tirePress[3] = field;
     else if (name == "LFtempCL") map.tireTemp[0][0] = field;
     else if (name == "LFtempCM") map.tireTemp[0][1] = field;
     else if (name == "LFtempCR") map.tireTemp[0][2] = field;
@@ -114,6 +116,22 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
     else if (name == "RRtempCL") map.tireTemp[3][2] = field;
     else if (name == "RRtempCM") map.tireTemp[3][1] = field;
     else if (name == "RRtempCR") map.tireTemp[3][0] = field;
+    else if (name == "LFtempL") map.tireSurfaceTemp[0][0] = field;
+    else if (name == "LFtempM") map.tireSurfaceTemp[0][1] = field;
+    else if (name == "LFtempR") map.tireSurfaceTemp[0][2] = field;
+    else if (name == "RFtempL") map.tireSurfaceTemp[1][2] = field;
+    else if (name == "RFtempM") map.tireSurfaceTemp[1][1] = field;
+    else if (name == "RFtempR") map.tireSurfaceTemp[1][0] = field;
+    else if (name == "LRtempL") map.tireSurfaceTemp[2][0] = field;
+    else if (name == "LRtempM") map.tireSurfaceTemp[2][1] = field;
+    else if (name == "LRtempR") map.tireSurfaceTemp[2][2] = field;
+    else if (name == "RRtempL") map.tireSurfaceTemp[3][2] = field;
+    else if (name == "RRtempM") map.tireSurfaceTemp[3][1] = field;
+    else if (name == "RRtempR") map.tireSurfaceTemp[3][0] = field;
+    else if (name == "LFspeed") map.wheelSpeed[0] = field;
+    else if (name == "RFspeed") map.wheelSpeed[1] = field;
+    else if (name == "LRspeed") map.wheelSpeed[2] = field;
+    else if (name == "RRspeed") map.wheelSpeed[3] = field;
     else if (name == "LFwearL") map.tireWear[0][0] = field;
     else if (name == "LFwearM") map.tireWear[0][1] = field;
     else if (name == "LFwearR") map.tireWear[0][2] = field;
@@ -326,6 +344,12 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         lap.frShockVelMmS.reserve(count);
         lap.rlShockVelMmS.reserve(count);
         lap.rrShockVelMmS.reserve(count);
+        for (std::size_t c = 0; c < 4; ++c) {
+            lap.tireCarcassMiddleTempC[c].reserve(count);
+            lap.tireSurfaceMiddleTempC[c].reserve(count);
+            lap.tireHotPressurePsi[c].reserve(count);
+            lap.wheelSpeedMs[c].reserve(count);
+        }
 
         const double startSessionTime = first.sessionTimeSec;
         bool touchedPit = first.isInPitLane || last.isInPitLane;
@@ -335,6 +359,8 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         for (std::size_t i = startIdx; i < endExclusive; ++i) {
             const TelemetrySample& s = samples[i];
             if (s.isInPitLane) touchedPit = true;
+            if (s.hasWheelSpeedChannels) lap.hasWheelSpeedData = true;
+            if (s.hasSurfaceTempChannels) lap.hasSurfaceTempData = true;
             minPct = std::min(minPct, s.lapDistPct);
             maxPct = std::max(maxPct, s.lapDistPct);
 
@@ -368,6 +394,13 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
             lap.frShockVelMmS.push_back(s.shockVelMs[1] * kMetersToMm);
             lap.rlShockVelMmS.push_back(s.shockVelMs[2] * kMetersToMm);
             lap.rrShockVelMmS.push_back(s.shockVelMs[3] * kMetersToMm);
+
+            for (std::size_t c = 0; c < 4; ++c) {
+                lap.tireCarcassMiddleTempC[c].push_back(s.tireTempC[c][1]);
+                lap.tireSurfaceMiddleTempC[c].push_back(s.hasSurfaceTempChannels ? s.tireSurfaceTempC[c][1] : s.tireTempC[c][1]);
+                lap.tireHotPressurePsi[c].push_back(s.tirePressureKpa[c] * kKpaToPsi);
+                lap.wheelSpeedMs[c].push_back(s.hasWheelSpeedChannels ? s.wheelSpeedMs[c] : s.speedMs);
+            }
         }
 
         lap.incidentCount = std::max(0, last.incidentCount - first.incidentCount);
@@ -392,7 +425,7 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         lap.lapTimeSeconds = computedLapTime;
 
         const float coverage = maxPct - minPct;
-        lap.isValid = !lap.isOutLap && lap.incidentCount == 0 && count >= 30 &&
+        lap.isValid = !lap.isOutLap && !lap.isFirstLaunchLap && lap.incidentCount == 0 && count >= 30 &&
                       lap.lapTimeSeconds > 5.0f && coverage >= 0.85f;
 
         laps.push_back(std::move(lap));
@@ -407,6 +440,22 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         }
     }
     finalizeLap(samples.size());
+
+    // Exclude the first non-outlap ("primera vuelta lanzada no-outlap") from fast-lap / Ghost / stint pace
+    // when rolling starts or variable launch distances precede flying laps.
+    std::size_t nonOutLapCount = 0;
+    for (const auto& lap : laps) {
+        if (!lap.isOutLap) ++nonOutLapCount;
+    }
+    if (nonOutLapCount >= 2) {
+        for (auto& lap : laps) {
+            if (!lap.isOutLap) {
+                lap.isFirstLaunchLap = true;
+                lap.isValid = false;
+                break;
+            }
+        }
+    }
 
     return laps;
 }
@@ -517,12 +566,16 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
         s.fuelLevelLiters = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelLevel, 25.0f);
         s.fuelUsePerHourL = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelUsePerHour, 0.0f);
 
+        s.hasWheelSpeedChannels = (fieldMap.wheelSpeed[0].offset >= 0 || fieldMap.wheelSpeed[2].offset >= 0);
+        s.hasSurfaceTempChannels = (fieldMap.tireSurfaceTemp[0][1].offset >= 0 || fieldMap.tireSurfaceTemp[1][1].offset >= 0);
         for (std::size_t c = 0; c < 4; ++c) {
             s.shockDeflM[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.shockDefl[c], 0.0f);
             s.shockVelMs[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.shockVel[c], 0.0f);
             s.tirePressureKpa[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.tirePress[c], 206.84f);
+            s.wheelSpeedMs[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.wheelSpeed[c], s.speedMs);
             for (std::size_t omi = 0; omi < 3; ++omi) {
                 s.tireTempC[c][omi] = ReadFloat(frame.data(), header.bufLen, fieldMap.tireTemp[c][omi], 75.0f);
+                s.tireSurfaceTempC[c][omi] = ReadFloat(frame.data(), header.bufLen, fieldMap.tireSurfaceTemp[c][omi], s.tireTempC[c][omi]);
                 s.tireWearPct[c][omi] = ReadFloat(frame.data(), header.bufLen, fieldMap.tireWear[c][omi], 100.0f);
             }
         }

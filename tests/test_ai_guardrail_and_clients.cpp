@@ -1,5 +1,6 @@
 #include "ai/llm_advisor.hpp"
 #include "ai/setup_guardrail.hpp"
+#include "core/session_info_parser.hpp"
 #include "core/telemetry_source.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -186,4 +187,68 @@ TEST_CASE("LlmAdvisor falls back to Level 1 deterministic diagnostics on HTTP ti
     REQUIRE(res.usedDeterministicFallback);
     REQUIRE(elapsedMs < 1500);
     REQUIRE_FALSE(res.response.acceptedProposals.empty());
+}
+
+TEST_CASE("LlmAdvisor builds rich systemic engineering dossier across all 6 garage sections and 3 math channels", "[phase4][ai][dossier]") {
+    rb::SyntheticGr86Source src(rb::SyntheticScenario::QualifyingStint3Laps, 191, 3660.0f);
+    const auto rec = src.GenerateRecording();
+    const auto report = rb::DiagnoseGr86Setup(rec);
+
+    rb::ai::AiQueryRequest req{};
+    req.userQuestion = "Analiza integralmente el balance del auto y propone Paso 1 vs Paso 2.";
+    req.recording = rec;
+    req.setupReport = report;
+
+    const std::string dossier = rb::ai::LlmAdvisor::BuildSystemicEngineeringDossier(req);
+    REQUIRE(dossier.find("6 SECCIONES DEL GARAJE") != std::string::npos);
+    REQUIRE(dossier.find("[FRONT]") != std::string::npos);
+    REQUIRE(dossier.find("[IN-CAR DIALS]") != std::string::npos);
+    REQUIRE(dossier.find("[FRONT CORNERS]") != std::string::npos);
+    REQUIRE(dossier.find("[REAR CORNERS]") != std::string::npos);
+    REQUIRE(dossier.find("[REAR]") != std::string::npos);
+    REQUIRE(dossier.find("Vehicle Slip Angle Beta") != std::string::npos);
+    REQUIRE(dossier.find("Gradiente Ackermann") != std::string::npos);
+    REQUIRE(dossier.find("Thermal Degradation Rate") != std::string::npos);
+    REQUIRE(dossier.find("% RSD Delantero") != std::string::npos);
+    REQUIRE(dossier.find("T_I-T_O") != std::string::npos);
+}
+
+TEST_CASE("AI JSON parser tolerates reasoning tags, Spanish keys, nested objects and numeric values", "[phase4][ai][guardrail]") {
+    const std::string ollamaVariantJson = R"JSON(<think>Analizando telemetria de Hockenheimring...</think>
+```json
+{
+    "resumen": {
+        "balance": "Subviraje leve en entrada y apoyo.",
+        "neumaticos": "Delanteros en ventana optima."
+    },
+    "consejo_piloto": ["Libera freno mas progresivo hacia el vertice", "Evita 100% de ABS"],
+    "propuestas": [
+        {
+            "componente": "Rear Wing Angle",
+            "valor_actual": 10,
+            "valor_propuesto": 15,
+            "justificacion": "Mayor estabilidad en curva rapida."
+        }
+    ]
+}
+```)JSON";
+
+    const auto res = rb::ai::ParseAndValidateAiSetupJson(ollamaVariantJson);
+    REQUIRE(res.has_value());
+    REQUIRE(res.value().summary.find("Subviraje leve") != std::string::npos);
+    REQUIRE(res.value().driverAdvice.find("ABS") != std::string::npos);
+    REQUIRE(res.value().acceptedProposals.size() == 1);
+    REQUIRE(res.value().acceptedProposals[0].component == "Rear Wing Angle");
+    REQUIRE(res.value().acceptedProposals[0].proposedValue == "15");
+}
+
+TEST_CASE("SessionInfo parser converts Latin-1 track names like Hockenheimring Baden-Wuerttemberg to valid UTF-8", "[phase4][ai][utf8]") {
+    std::string yaml = "WeekendInfo:\n  TrackID: 398\n  TrackDisplayName: Hockenheimring Baden-W";
+    yaml.push_back(static_cast<char>(0xFC)); // Latin-1 'ü'
+    yaml += "rttemberg\n  TrackLength: 4.57 km\n";
+
+    const auto meta = rb::ParseSessionInfoYaml(yaml);
+    REQUIRE(meta.has_value());
+    // UTF-8 sequence for 'ü' is 0xC3 0xBC
+    REQUIRE(meta.value().track.trackName == "Hockenheimring Baden-W\xC3\xBCrttemberg");
 }

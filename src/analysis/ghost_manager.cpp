@@ -79,7 +79,7 @@ Result<void> GhostManager::SetActiveGhost(int64_t trackId,
 }
 
 bool GhostManager::ConsiderCompletedLap(const LapTelemetryData& lap, StorageRepository* repo) {
-    if (!lap.isValid || lap.isOutLap || lap.incidentCount > 0 || lap.lapTimeSeconds <= 5.0f || lap.size() < 2) {
+    if (!lap.isValid || lap.isOutLap || lap.isFirstLaunchLap || lap.incidentCount > 0 || lap.lapTimeSeconds <= 5.0f || lap.size() < 2) {
         return false;
     }
 

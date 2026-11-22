@@ -44,6 +44,7 @@ public:
 
     [[nodiscard]] bool IsRunning() const noexcept { return running_.load(std::memory_order_acquire); }
     [[nodiscard]] std::size_t CachedPhraseCount() const noexcept { return phraseCache_.size(); }
+    [[nodiscard]] std::string ActiveBackendName() const;
 
 private:
     void WorkerLoop();

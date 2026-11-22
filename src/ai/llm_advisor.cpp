@@ -62,17 +62,70 @@ struct ParsedHttpUrl {
 
 [[nodiscard]] std::string JsonEscape(std::string_view sv) {
     std::string out;
-    out.reserve(sv.size() + 16);
-    for (char c : sv) {
+    out.reserve(sv.size() + 32);
+    std::size_t i = 0;
+    while (i < sv.size()) {
+        const auto c = static_cast<unsigned char>(sv[i]);
         switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n"; break;
-            case '\r': out += "\\r"; break;
-            case '\t': out += "\\t"; break;
-            default:   out.push_back(c); break;
+            case '"':  out += "\\\""; ++i; continue;
+            case '\\': out += "\\\\"; ++i; continue;
+            case '\b': out += "\\b";  ++i; continue;
+            case '\f': out += "\\f";  ++i; continue;
+            case '\n': out += "\\n";  ++i; continue;
+            case '\r': out += "\\r";  ++i; continue;
+            case '\t': out += "\\t";  ++i; continue;
+            default: break;
+        }
+        if (c < 0x20) {
+            char buf[8]{};
+            std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+            out += buf;
+            ++i;
+            continue;
+        }
+        if (c < 0x80) {
+            out.push_back(static_cast<char>(c));
+            ++i;
+            continue;
+        }
+        // Preserve valid UTF-8 sequences; convert stray Latin-1 bytes (e.g. iRacing YAML 0xFC) to valid UTF-8
+        if ((c & 0xE0) == 0xC0 && i + 1 < sv.size() &&
+            (static_cast<unsigned char>(sv[i + 1]) & 0xC0) == 0x80 && c >= 0xC2) {
+            out.append(sv.substr(i, 2));
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < sv.size() &&
+                   (static_cast<unsigned char>(sv[i + 1]) & 0xC0) == 0x80 &&
+                   (static_cast<unsigned char>(sv[i + 2]) & 0xC0) == 0x80) {
+            out.append(sv.substr(i, 3));
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < sv.size() &&
+                   (static_cast<unsigned char>(sv[i + 1]) & 0xC0) == 0x80 &&
+                   (static_cast<unsigned char>(sv[i + 2]) & 0xC0) == 0x80 &&
+                   (static_cast<unsigned char>(sv[i + 3]) & 0xC0) == 0x80 && c <= 0xF4) {
+            out.append(sv.substr(i, 4));
+            i += 4;
+        } else {
+            out.push_back(static_cast<char>(0xC0 | (c >> 6)));
+            out.push_back(static_cast<char>(0x80 | (c & 0x3F)));
+            ++i;
         }
     }
+    return out;
+}
+
+[[nodiscard]] std::string SanitizeLogSnippet(std::string_view text, std::size_t maxLen = 400) {
+    std::string out;
+    const std::size_t n = std::min(text.size(), maxLen);
+    out.reserve(n + 4);
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '\r' || c == '\n' || c == '\t') {
+            out.push_back(' ');
+        } else if (c >= 0x20) {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    if (text.size() > maxLen) out += "...";
     return out;
 }
 
@@ -146,7 +199,7 @@ void CALLBACK WinHttpAsyncCallback(HINTERNET /*hInternet*/,
         return resp;
     }
 
-    const int clampedTimeout = std::clamp(timeoutMs, 200, 10000);
+    const int clampedTimeout = std::clamp(timeoutMs, 200, 120000);
     WinHttpSetTimeouts(session, clampedTimeout, clampedTimeout, clampedTimeout, clampedTimeout);
 
     HINTERNET connect = WinHttpConnect(session, parsed.host.c_str(), parsed.port, 0);
@@ -235,7 +288,7 @@ void CALLBACK WinHttpAsyncCallback(HINTERNET /*hInternet*/,
 
     if (!ok) {
         if (resp.timedOut) {
-            resp.errorDetail = "Timeout de 10 s superado";
+            resp.errorDetail = "Timeout de " + std::to_string(std::max(1, clampedTimeout / 1000)) + " s superado";
         } else {
             const DWORD err = ctx.asyncError != 0 ? ctx.asyncError : GetLastError();
             resp.errorDetail = "Fallo de red WinHTTP (" + std::to_string(err) + ")";
@@ -256,48 +309,113 @@ void CALLBACK WinHttpAsyncCallback(HINTERNET /*hInternet*/,
     return resp;
 }
 
+[[nodiscard]] std::string FormatFrontArbForPrompt(gr86::FrontArbSize sz, uint8_t set) {
+    if (sz == gr86::FrontArbSize::Disconnected) return "Disconnected";
+    return std::string(sz == gr86::FrontArbSize::Stiff ? "Stiff " : "Soft ") + std::to_string(set);
+}
+
+[[nodiscard]] std::string FormatRearArbForPrompt(gr86::RearArbSize sz, uint8_t set) {
+    if (sz == gr86::RearArbSize::Disconnected) return "Disconnected";
+    return "Soft " + std::to_string(set);
+}
+
+[[nodiscard]] const char* FormatBrakePadsForPrompt(gr86::BrakePadCompound pads) noexcept {
+    switch (pads) {
+        case gr86::BrakePadCompound::LowFriction: return "Low Friction";
+        case gr86::BrakePadCompound::HighFriction: return "High Friction";
+        default: return "Medium Friction";
+    }
+}
+
+[[nodiscard]] const char* FormatSectionStatusForPrompt(GarageSectionStatus st) noexcept {
+    switch (st) {
+        case GarageSectionStatus::Optimal: return "OK";
+        case GarageSectionStatus::Attention: return "ATENCION";
+        case GarageSectionStatus::ActionNeeded: return "AJUSTAR";
+    }
+    return "OK";
+}
+
 [[nodiscard]] std::string BuildEngineeringPrompt(const AiQueryRequest& req) {
     std::ostringstream ss;
-    ss << "Eres el Ingeniero de Pista de RacingBuddy para Toyota GR86 en iRacing.\n"
-       << "REGLAS MECANICAS INMUTABLES DEL GR86:\n"
+    ss << "Eres un Ingeniero de Pista Senior de Toyota GR86 Cup en iRacing (RacingBuddy).\n"
+       << "TU OBJETIVO DE VALOR AGREGADO (MAS ALLA DEL MOTOR DETERMINISTA):\n"
+       << "- NO repitas textualmente la tabla determinista Nivel 1. Utilizala junto con todo el dossier fisico para aportar razonamiento causal cruzado.\n"
+       << "- Explica el auto como un SISTEMA ACOPLADO: conecta como interactuan Barras ARB + Muelles + Perch Offsets/Rake + Bump Rubber + Amortiguadores + Alineacion + Aero + Tecnica del Piloto.\n"
+       << "- Identifica compromisos (trade-offs: curva lenta vs curva rapida >125 km/h; pico de clasificacion a 100 C vs durabilidad de carrera <= 100 C).\n"
+       << "- Propone un orden practico de prueba en pista (Paso 1 prioritario vs Paso 2 opcional) y ajustes rapidos en cabina (caja negra F8: ABS/TC) si aportan valor.\n\n"
+       << "REGLAS MECANICAS INMUTABLES DEL GR86 (MANUAL OFICIAL V2):\n"
        << "- Brake Bias bloqueado en 50.0% (PROHIBIDO sugerir cambiar reparto de frenos).\n"
-       << "- Bump Rubber solo en eje delantero.\n"
-       << "- Rear Wing solo 5, 10 o 15 deg.\n"
-       << "- Front ARB: Stiff 1-3, Soft 1-3 o Disconnected. Rear ARB: Soft 1-2 o Disconnected.\n"
-       << "- Prohibido Rear Toe-out (< 0 mm). Presion objetivo caliente: 30.0 psi.\n"
-       << "- Responde UNICAMENTE con JSON valido: {\"summary\":\"...\",\"driver_advice\":\"...\","
-       << "\"proposals\":[{\"component\":\"...\",\"current_val\":\"...\",\"proposed_val\":\"...\",\"engineering_reasoning\":\"...\"}]}.\n\n"
-       << "Circuito: " << req.recording.metadata.track.trackName
-       << " (" << req.recording.metadata.track.trackLengthMeters << " m, Pista "
-       << req.recording.metadata.track.trackTempC << " C)\n"
-       << "Estado Tanda: " << req.setupReport.stint.summaryMessage << "\n"
-       << "Diagnostico Nivel 1 JSON: " << req.setupReport.recommendationsJson << "\n";
-
-    if (!req.lapAnalysis.findings.empty()) {
-        ss << "Hallazgos Piloto/Chasis:\n";
-        for (const auto& f : req.lapAnalysis.findings) {
-            ss << "- " << f.title << ": " << f.diagnosis << "\n";
-        }
-    }
-    ss << "\nConsulta del Piloto: " << req.userQuestion;
+       << "- Bump Rubber solo en eje delantero. Prohibido Rear Toe-out (< 0 mm).\n"
+       << "- Rear Wing solo 5, 10 o 15 deg. Front ARB: Stiff 1-3, Soft 1-3 o Disconnected. Rear ARB: Soft 1-2 o Disconnected.\n"
+       << "- Convencion oficial GR86 de amortiguadores: Front/Rear Rebound MAS BAJO (- clics) = mas resistente a expandirse; MAS ALTO (+ clics) = menos resistente a expandirse. Rear Bump MAS ALTO (+ clics) = mayor traccion al acelerar.\n"
+       << "- Reglas termicas iRacing: Presion caliente meta 30.0 psi (207 kPa); T_avg ideal 85-105 C (carrera <= 100 C, qualy pico ~100 C); gradiente lineal OMI/IMO con T_M ~= (T_O+T_I)/2 e Interior mas caliente con T_I - T_O <= 7 C.\n"
+       << "- Responde UNICAMENTE con un objeto JSON valido y conciso (sin markdown, maximo 6 propuestas): "
+       << "{\"summary\":\"resumen en texto plano\",\"driver_advice\":\"consejo de manejo en texto plano\","
+       << "\"proposals\":[{\"component\":\"nombre exacto del componente GR86\",\"current_val\":\"valor actual\","
+       << "\"proposed_val\":\"valor propuesto\",\"engineering_reasoning\":\"razonamiento breve\"}]}.\n\n"
+       << LlmAdvisor::BuildSystemicEngineeringDossier(req)
+       << "\nConsulta del Piloto: " << req.userQuestion;
     return ss.str();
 }
 
-[[nodiscard]] Result<std::string> ExtractOllamaContentJson(std::string_view body) {
+struct OllamaEnvelope {
+    std::string content;
+    std::string thinking;
+    std::string doneReason;
+};
+
+[[nodiscard]] Result<OllamaEnvelope> ExtractOllamaContentJson(std::string_view body) {
     try {
         simdjson::ondemand::parser parser;
         const simdjson::padded_string padded(body);
         auto doc = parser.iterate(padded);
-        auto msg = doc["message"];
-        if (!msg.error()) {
-            std::string_view content;
-            if (msg["content"].get_string().get(content) == simdjson::SUCCESS) {
-                return std::string(content);
+        simdjson::ondemand::object root;
+        if (doc.get_object().get(root) != simdjson::SUCCESS) {
+            return ErrorCode::ParseError;
+        }
+
+        OllamaEnvelope env{};
+        bool foundContent = false;
+        for (auto field : root) {
+            std::string_view k;
+            if (field.unescaped_key().get(k) != simdjson::SUCCESS) continue;
+            if (k == "message") {
+                simdjson::ondemand::object msgObj;
+                if (field.value().get_object().get(msgObj) == simdjson::SUCCESS) {
+                    for (auto mf : msgObj) {
+                        std::string_view mk;
+                        if (mf.unescaped_key().get(mk) != simdjson::SUCCESS) continue;
+                        if (mk == "content") {
+                            std::string_view sv;
+                            if (mf.value().get_string().get(sv) == simdjson::SUCCESS) {
+                                env.content = std::string(sv);
+                                foundContent = true;
+                            }
+                        } else if (mk == "thinking") {
+                            std::string_view sv;
+                            if (mf.value().get_string().get(sv) == simdjson::SUCCESS) {
+                                env.thinking = std::string(sv);
+                            }
+                        }
+                    }
+                }
+            } else if (k == "response") {
+                std::string_view sv;
+                if (field.value().get_string().get(sv) == simdjson::SUCCESS) {
+                    env.content = std::string(sv);
+                    foundContent = true;
+                }
+            } else if (k == "done_reason") {
+                std::string_view sv;
+                if (field.value().get_string().get(sv) == simdjson::SUCCESS) {
+                    env.doneReason = std::string(sv);
+                }
             }
         }
-        std::string_view rawResp;
-        if (doc["response"].get_string().get(rawResp) == simdjson::SUCCESS) {
-            return std::string(rawResp);
+
+        if (foundContent || !env.thinking.empty()) {
+            return env;
         }
         return ErrorCode::ParseError;
     } catch (...) {
@@ -385,6 +503,126 @@ std::string LlmAdvisor::ResolveGeminiApiKey(const LlmConfig& config) {
     return "";
 }
 
+std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& req) {
+    std::ostringstream ss;
+    const auto& trk = req.recording.metadata.track;
+    const auto& cur = req.recording.metadata.setup;
+    const auto& prop = req.setupReport.proposedSetup;
+    const auto& bal = req.setupReport.balance;
+    const auto& sys = req.setupReport.systemic;
+
+    ss << "=== DOSSIER DE INGENIERIA SISTEMICA TOYOTA GR86 ===\n"
+       << "Circuito: " << trk.trackName << " (" << trk.trackLengthMeters << " m, Temp Pista "
+       << trk.trackTempC << " C, Aire " << trk.airTempC << " C)\n"
+       << "Vuelta Analizada: #" << req.setupReport.analyzedLapNumber
+       << " | Estado Stint: " << req.setupReport.stint.summaryMessage << "\n\n";
+
+    ss << "1. SETUP ACTUAL COMPLETO (6 SECCIONES DEL GARAJE):\n"
+       << "  [FRONT] ARB: " << FormatFrontArbForPrompt(cur.frontArbSize, cur.frontArbSetting)
+       << " | Toe-in: " << cur.frontToeInMm << " mm | Bump Rubber: " << cur.frontBumpRubberLengthMm
+       << " mm | CrossWeight: " << cur.crossWeightPct << "% | NoseWeight: " << cur.noseWeightPct << "%\n"
+       << "  [IN-CAR DIALS] Brake Bias: 50.0% (fijo) | Pads: " << FormatBrakePadsForPrompt(cur.brakePads)
+       << " | ABS: " << static_cast<int>(cur.absSetting) << " | TC: " << static_cast<int>(cur.tcSetting) << "\n"
+       << "  [FRONT CORNERS] Spring: " << cur.frontSpringRateNmm << " N/mm | Perch Offset: "
+       << cur.frontSpringPerchOffsetMm << " mm | Bump: " << static_cast<int>(cur.frontBumpClicks)
+       << " clics | Rebound: " << static_cast<int>(cur.frontReboundClicks)
+       << " clics | Camber: " << cur.frontCamberDeg << " deg\n"
+       << "  [REAR CORNERS] Spring: " << cur.rearSpringRateNmm << " N/mm | Perch Offset: "
+       << cur.rearSpringPerchOffsetMm << " mm | Bump: " << static_cast<int>(cur.rearBumpClicks)
+       << " clics | Rebound: " << static_cast<int>(cur.rearReboundClicks)
+       << " clics | Camber: " << cur.rearCamberDeg << " deg | Rear Toe-in: " << cur.rearToeInMm << " mm\n"
+       << "  [REAR] ARB: " << FormatRearArbForPrompt(cur.rearArbSize, cur.rearArbSetting)
+       << " | Wing: " << static_cast<int>(cur.rearWingAngle) << " deg | Fuel: " << cur.fuelLevelLiters << " L\n\n";
+
+    ss << "2. TELEMETRIA DINAMICA Y 3 CANALES MATEMATICOS DERIVADOS:\n"
+       << "  Balance por Fase: Entrada (Sub " << bal.entryUndersteerPct << "% / Sob " << bal.entryOversteerPct
+       << "%), Apoyo (Sub " << bal.midCornerPushPct << "% / Sob " << bal.midCornerLoosePct
+       << "%), Salida (Sob " << bal.powerOversteerPct << "% / Sub " << bal.pushOnExitPct
+       << "%), Aero >125km/h (Sub " << bal.aeroUndersteerPct << "% / Sob " << bal.aeroRearInstabilityPct << "%)\n"
+       << "  Suspension (Histograma): Simetria Baja Vel F " << (bal.frontDamperAsymRatio * 100.0f) << "% / R "
+       << (bal.rearDamperAsymRatio * 100.0f) << "% (Meta +/-2.5%) | Baja/Alta Vel F "
+       << bal.frontLowSpeedTimePct << "%/" << bal.frontHighSpeedTimePct << "% | R "
+       << bal.rearLowSpeedTimePct << "%/" << bal.rearHighSpeedTimePct << "% | Tope Delantero max: "
+       << bal.maxFrontBumpstopMm << " mm (" << bal.bumpstopContactPct << "% vuelta)\n"
+       << "  Frenos & F8: ABS activo en " << bal.absActivePctOfBraking << "% del frenado | Pedal >80% en "
+       << bal.brakeOver80PctOfBraking << "% | Pico Pedal " << bal.maxBrakePct << "% | Decel Max "
+       << bal.peakDecelG << " G\n"
+       << "  Canal 1 (Vehicle Slip Angle Beta): Beta optimo=" << bal.optimalSlipAngleBetaDeg
+       << " deg en Pico G lateral=" << bal.peakLateralGripG << " G | Sobre-deslizamiento=" << bal.overSlipDropoffPct << "%\n"
+       << "  Canal 2 (Gradiente Ackermann Front vs Rear, +Sub/-Sob): Entrada=" << bal.meanEntryUndersteerGradDeg
+       << " deg | Apoyo=" << bal.meanMidUndersteerGradDeg << " deg | Salida=" << bal.meanExitUndersteerGradDeg << " deg\n"
+       << "  Canal 3 (Thermal Degradation Rate dT/dt LF/RF CM con |LatG|>0.5G): Media=" << bal.meanCorneringThermalRateCS
+       << " C/s | Pico=" << bal.maxFrontThermalRateCS << " C/s en metro " << bal.thermalHotspotDistMeters
+       << " m | Pico Superficie-Carcasa=" << bal.maxFrontSurfaceSpikeC << " C\n"
+       << "  Longitudinal Slip Ratio: Frenada=" << (bal.peakBrakingSlipRatio * 100.0f)
+       << "% | Traccion=" << (bal.peakTractionSlipRatio * 100.0f) << "%\n\n";
+
+    ss << "3. NEUMATICOS (PRESIONES, VENTANA 85-105C / 100C, GRADIENTE OMI/IMO <= 7C):\n";
+    static constexpr const char* kCorners[4] = {"LF(OMI)", "RF(IMO)", "LR(OMI)", "RR(IMO)"};
+    for (std::size_t c = 0; c < 4; ++c) {
+        const auto& tc = req.setupReport.tires.corners[c];
+        ss << "  " << kCorners[c] << ": Frio " << tc.startingColdPsi << " -> Cal " << tc.lastHotPsi
+           << " psi (Meta Frio " << tc.recommendedColdPsi << " psi, PicoG " << bal.peakGripHotPressurePsi[c]
+           << " psi) | O/M/I=" << tc.tempsOmiC[0] << "/" << tc.tempsOmiC[1] << "/" << tc.tempsOmiC[2]
+           << " C | T_avg=" << tc.avgTempC << " C | dTp=" << tc.pressureTempDeltaC
+           << " C | T_I-T_O=" << tc.camberTempDeltaC << " C | Lineal=" << (tc.hasSmoothLinearGradient ? "SI" : "NO")
+           << " | Desgaste=" << tc.treadRemainingPct[1] << "%\n";
+    }
+
+    ss << "\n4. ACOPLAMIENTO SISTEMICO DEL CHASIS:\n"
+       << "  % RSD Delantero (Barras+Muelles+Topes): " << sys.frontRollStiffnessShareCurrentPct
+       << "% -> " << sys.frontRollStiffnessShareProposedPct << "%\n"
+       << "  Rake Estatico: " << sys.staticRakeCurrentMm << " mm -> " << sys.staticRakeProposedMm
+       << " mm (Delta " << sys.staticRakeDeltaMm << " mm) | Margen Bumpstop Delantero: "
+       << sys.frontBumpstopClearanceCurrentMm << " mm -> " << sys.frontBumpstopClearanceProposedMm << " mm\n";
+    for (const auto& ph : sys.phases) {
+        if (!ph.phaseName.empty()) {
+            ss << "  Fase " << ph.phaseName << ": Barras=" << ph.barsShiftPct
+               << "%, Muelles=" << ph.springsShiftPct << "%, Perch/Rake=" << ph.perchRakeShiftPct
+               << "%, Tope=" << ph.bumpstopShiftPct << "%, Amort=" << ph.dampersShiftPct
+               << "%, Alin/Aero=" << ph.alignmentAeroShiftPct << "% => Neto=" << ph.netCombinedShiftPct << "%";
+            if (!ph.coordinationNote.empty()) ss << " [" << ph.coordinationNote << "]";
+            ss << "\n";
+        }
+    }
+    for (const auto& note : sys.systemicNotes) {
+        ss << "  * Nota Sistemica: " << note << "\n";
+    }
+
+    ss << "\n5. AUDITORIA DE LAS 6 SECCIONES DEL GARAJE (QUE FUNCIONA BIEN VS QUE AJUSTAR):\n";
+    for (const auto& sec : req.setupReport.sectionAssessments) {
+        if (!sec.sectionName.empty()) {
+            ss << "  [" << sec.sectionName << " | " << FormatSectionStatusForPrompt(sec.status) << "] "
+               << "OK: " << sec.whatWorksWell << " | Ajuste: " << sec.whatNeedsAdjustment << "\n";
+        }
+    }
+
+    if (!req.recording.laps.empty()) {
+        ss << "\n6. EVOLUCION DE VUELTAS EN LA SESION (" << req.recording.laps.size() << " vueltas):\n";
+        const std::size_t maxList = std::min<std::size_t>(req.recording.laps.size(), 12);
+        for (std::size_t i = 0; i < maxList; ++i) {
+            const auto& lap = req.recording.laps[i];
+            ss << "  V" << lap.lapNumber << ": " << FormatLapTimeMmSsMs(lap.lapTimeSeconds) << " ("
+               << (lap.isOutLap ? "OUTLAP" : (lap.isFirstLaunchLap ? "LARGADA_1_EXCLUIDA" : (lap.isValid ? "LIMPIA" : "INCIDENTE/INCOMPLETA")))
+               << ", Fuel " << lap.fuelEndLiters << "L)\n";
+        }
+    }
+
+    ss << "\n7. LINEA BASE DETERMINISTA NIVEL 1 (JSON): " << req.setupReport.recommendationsJson << "\n";
+    ss << "Setup Propuesto Resumen: FrontARB=" << FormatFrontArbForPrompt(prop.frontArbSize, prop.frontArbSetting)
+       << ", RearARB=" << FormatRearArbForPrompt(prop.rearArbSize, prop.rearArbSetting)
+       << ", FrontSpring=" << prop.frontSpringRateNmm << "N/mm, RearSpring=" << prop.rearSpringRateNmm
+       << "N/mm, FrontBumpRubber=" << prop.frontBumpRubberLengthMm << "mm, Wing=" << static_cast<int>(prop.rearWingAngle) << "deg\n";
+
+    if (!req.lapAnalysis.findings.empty()) {
+        ss << "\n8. HALLAZGOS DE CONDUCCION Y TELEMETRIA (PILOTO VS CHASIS):\n";
+        for (const auto& f : req.lapAnalysis.findings) {
+            ss << "  - " << f.title << ": " << f.diagnosis << " | Accion: " << f.recommendation << "\n";
+        }
+    }
+    return ss.str();
+}
+
 AiQueryResult LlmAdvisor::BuildDeterministicFallback(const AiQueryRequest& request,
                                                      std::string reason) {
     RB_LOG_WARN("LLM query using deterministic Level 1 fallback: {}", reason);
@@ -418,27 +656,76 @@ AiQueryResult LlmAdvisor::ExecuteQuerySync(const AiQueryRequest& request) {
     const std::string prompt = BuildEngineeringPrompt(request);
 
     if (request.config.provider == LlmProvider::OllamaLocal) {
-        const std::string payload =
-            "{\"model\":\"" + JsonEscape(request.config.ollamaModel) + "\","
-            "\"stream\":false,"
-            "\"format\":\"json\","
-            "\"messages\":[{\"role\":\"user\",\"content\":\"" + JsonEscape(prompt) + "\"}]}";
+        static constexpr const char* kOllamaJsonSchema =
+            "{"
+            "\"type\":\"object\","
+            "\"properties\":{"
+                "\"summary\":{\"type\":\"string\"},"
+                "\"driver_advice\":{\"type\":\"string\"},"
+                "\"proposals\":{"
+                    "\"type\":\"array\","
+                    "\"items\":{"
+                        "\"type\":\"object\","
+                        "\"properties\":{"
+                            "\"component\":{\"type\":\"string\"},"
+                            "\"current_val\":{\"type\":\"string\"},"
+                            "\"proposed_val\":{\"type\":\"string\"},"
+                            "\"engineering_reasoning\":{\"type\":\"string\"}"
+                        "},"
+                        "\"required\":[\"component\",\"current_val\",\"proposed_val\",\"engineering_reasoning\"]"
+                    "}"
+                "}"
+            "},"
+            "\"required\":[\"summary\",\"driver_advice\",\"proposals\"]"
+            "}";
 
-        const HttpResponse httpResp = WinHttpPostJson(request.config.ollamaEndpoint, payload, request.config.timeoutMs);
+        auto buildOllamaPayload = [&](std::string_view formatField) {
+            return std::string("{\"model\":\"") + JsonEscape(request.config.ollamaModel) + "\","
+                   "\"stream\":false,"
+                   "\"format\":" + std::string(formatField) + ","
+                   "\"keep_alive\":\"10m\","
+                   "\"options\":{\"temperature\":0.25,\"num_predict\":2048},"
+                   "\"messages\":[{\"role\":\"user\",\"content\":\"" + JsonEscape(prompt) + "\"}]}";
+        };
+
+        HttpResponse httpResp = WinHttpPostJson(request.config.ollamaEndpoint,
+                                                buildOllamaPayload(kOllamaJsonSchema),
+                                                request.config.timeoutMs);
+        // Backwards-compatibility retry if an older Ollama version rejects JSON Schema in "format"
+        if (!httpResp.ok && httpResp.statusCode == 400) {
+            RB_LOG_WARN("Ollama rejected structured schema format (HTTP 400); retrying with format='json'");
+            httpResp = WinHttpPostJson(request.config.ollamaEndpoint,
+                                       buildOllamaPayload("\"json\""),
+                                       request.config.timeoutMs);
+        }
         if (!httpResp.ok) {
-            RB_LOG_ERROR("Ollama HTTP request failed at '{}': {}", request.config.ollamaEndpoint, httpResp.errorDetail);
+            RB_LOG_ERROR("Ollama HTTP request failed at '{}' (model='{}'): {} {}",
+                         request.config.ollamaEndpoint, request.config.ollamaModel,
+                         httpResp.errorDetail, SanitizeLogSnippet(httpResp.body, 300));
             return BuildDeterministicFallback(request, "Ollama no disponible (" + httpResp.errorDetail + ") -> Fallback Nivel 1");
         }
         RB_LOG_DEBUG("Received Ollama response ({} bytes) for model '{}'", httpResp.body.size(), request.config.ollamaModel);
 
-        const auto contentRes = ExtractOllamaContentJson(httpResp.body);
-        if (!contentRes) {
+        const auto envRes = ExtractOllamaContentJson(httpResp.body);
+        if (!envRes) {
+            RB_LOG_ERROR("Failed to extract Ollama message content (model='{}', body='{}')",
+                         request.config.ollamaModel, SanitizeLogSnippet(httpResp.body, 400));
             return BuildDeterministicFallback(request, "Respuesta Ollama malformada -> Fallback Nivel 1");
         }
 
-        auto validated = ParseAndValidateAiSetupJson(contentRes.value());
+        const auto& env = envRes.value();
+        auto validated = ParseAndValidateAiSetupJson(env.content);
+        if (!validated && !env.thinking.empty()) {
+            validated = ParseAndValidateAiSetupJson(env.thinking);
+        }
         if (!validated) {
-            return BuildDeterministicFallback(request, "JSON de Ollama invalido -> Fallback Nivel 1");
+            RB_LOG_ERROR("Ollama JSON validation failed (model='{}', done_reason='{}', content_len={}, thinking_len={}, snippet='{}')",
+                         request.config.ollamaModel, env.doneReason, env.content.size(), env.thinking.size(),
+                         SanitizeLogSnippet(env.content.empty() ? env.thinking : env.content, 500));
+            const std::string detail = (env.doneReason == "length")
+                ? "JSON de Ollama truncado por limite de tokens -> Fallback Nivel 1"
+                : "JSON de Ollama invalido -> Fallback Nivel 1";
+            return BuildDeterministicFallback(request, detail);
         }
 
         AiQueryResult out{};
@@ -467,6 +754,9 @@ AiQueryResult LlmAdvisor::ExecuteQuerySync(const AiQueryRequest& request) {
     const std::wstring header = L"x-goog-api-key: " + Utf8ToWide(apiKey) + L"\r\n";
     const HttpResponse httpResp = WinHttpPostJson(url, payload, request.config.timeoutMs, header);
     if (!httpResp.ok) {
+        const std::string bodySnippet = httpResp.body.size() > 500 ? httpResp.body.substr(0, 500) : httpResp.body;
+        RB_LOG_ERROR("Gemini HTTP request failed (model='{}', detail='{}'): {}",
+                     request.config.geminiModel, httpResp.errorDetail, bodySnippet);
         return BuildDeterministicFallback(request, "Gemini no disponible (" + httpResp.errorDetail + ") -> Fallback Nivel 1");
     }
 

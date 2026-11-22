@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -121,6 +122,43 @@ inline constexpr float kLitersPerGal = 3.7854118f;
     } else {
         std::snprintf(buf, sizeof(buf), "%.1f psi", psi);
     }
+    return buf;
+}
+
+[[nodiscard]] inline std::string FormatWeightValue(float lbs, UnitSystem sys) {
+    char buf[32];
+    if (sys == UnitSystem::Metric) {
+        std::snprintf(buf, sizeof(buf), "%.0f kg", lbs * 0.45359237f);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%.0f lbs", lbs);
+    }
+    return buf;
+}
+
+[[nodiscard]] inline std::string FormatToeValue(float mm, UnitSystem sys) {
+    char buf[32];
+    if (sys == UnitSystem::Imperial) {
+        std::snprintf(buf, sizeof(buf), "%+.3f in", mm / kMmPerInch);
+    } else {
+        std::snprintf(buf, sizeof(buf), "%+.1f mm", mm);
+    }
+    return buf;
+}
+
+[[nodiscard]] inline std::string FormatLapTimeMmSsMs(float seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0.0f) {
+        return "--:--.---";
+    }
+    const long long totalMs = std::llround(static_cast<double>(seconds) * 1000.0);
+    if (totalMs <= 0) {
+        return "--:--.---";
+    }
+    const long long minutes = totalMs / 60000;
+    const long long remMs = totalMs % 60000;
+    const long long secs = remMs / 1000;
+    const long long ms = remMs % 1000;
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%02lld:%02lld.%03lld", minutes, secs, ms);
     return buf;
 }
 

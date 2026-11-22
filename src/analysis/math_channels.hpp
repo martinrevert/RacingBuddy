@@ -30,8 +30,36 @@ struct MathChannelsData {
     float maxFrontBumpstopPenetrationMm = 0.0f;
     float bumpstopContactPctOfLap = 0.0f;
 
-    // Estimated chassis slip angle in degrees (safe-divided against zero speed)
+    // Estimated front slip angle in degrees (safe-divided against zero speed)
     std::vector<float> slipAngleDeg;
+
+    // Derived Math Channel 1: Vehicle Slip Angle beta = atan(Vy / Vx) & empirical grip curve (LatAccel vs beta)
+    std::vector<float> vehicleSlipAngleBetaDeg;
+    float optimalSlipAngleBetaDeg = 0.0f;
+    float peakLateralGripG = 0.0f;
+    float overSlipDropoffPct = 0.0f;
+
+    // Derived Math Channel 2: Front vs Rear Slip Angle (Ackermann Understeer/Oversteer Gradient)
+    // Positive = front-tire saturation (Understeer); Negative = rear slip (Oversteer)
+    std::vector<float> understeerGradientDeg;
+    float meanEntryUndersteerGradDeg = 0.0f;
+    float meanMidUndersteerGradDeg = 0.0f;
+    float meanExitUndersteerGradDeg = 0.0f;
+
+    // Derived Math Channel 3: Thermal Degradation Rate (dT/dt of front carcass CM in cornering |LatAccel| > 0.5G)
+    std::vector<float> frontThermalDegradationRateCS;
+    float maxFrontThermalRateCS = 0.0f;
+    float meanCorneringThermalRateCS = 0.0f;
+    float thermalHotspotDistMeters = 0.0f;
+    float maxFrontSurfaceSpikeC = 0.0f;
+
+    // Longitudinal Slip Ratios from wheel speeds (LF/RF vs LR/RR) and peak-G empirical hot pressures
+    std::vector<float> frontLongitudinalSlipRatio;
+    std::vector<float> rearLongitudinalSlipRatio;
+    float peakBrakingSlipRatio = 0.0f;
+    float peakTractionSlipRatio = 0.0f;
+    std::array<float, 4> peakGripHotPressurePsi{30.0f, 30.0f, 30.0f, 30.0f};
+    bool hasEmpiricalTireModelData = false;
 
     // 2D closed track coordinates integrated from speed and yaw rate
     std::vector<float> trackMapX;

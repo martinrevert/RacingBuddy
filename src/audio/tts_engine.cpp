@@ -188,6 +188,10 @@ void TtsEngine::SetDuckingConfig(bool enabled, float attenuation) noexcept {
     duckingAttenuation_.store(std::clamp(attenuation, 0.1f, 1.0f), std::memory_order_relaxed);
 }
 
+std::string TtsEngine::ActiveBackendName() const {
+    return backend_ ? std::string(backend_->Name()) : "Inactivo";
+}
+
 void TtsEngine::EnqueueEngineerReply(std::string phrase, float currentDistMeters, float trackLengthMeters) {
     if (phrase.empty()) return;
     AudioCue cue{};

@@ -26,9 +26,9 @@ struct LlmConfig {
     std::string ollamaEndpoint = "http://127.0.0.1:11434/api/chat";
     std::string ollamaModel = "qwen2.5:7b";
     std::string geminiEndpoint = "https://generativelanguage.googleapis.com";
-    std::string geminiModel = "gemini-2.5-flash";
+    std::string geminiModel = "gemini-3.5-flash-lite";
     std::string geminiApiKey; // Optional override; falls back to GEMINI_API_KEY env var
-    int timeoutMs = 10000;    // Strict 10s timeout (SKILL_AI_TELEMETRY_ENGINE.md)
+    int timeoutMs = 45000;    // Allows local Ollama cold-load + rich systemic dossier generation
 };
 
 struct AiQueryRequest {
@@ -68,6 +68,7 @@ public:
                                                                   std::string reason);
 
     [[nodiscard]] static std::string ResolveGeminiApiKey(const LlmConfig& config);
+    [[nodiscard]] static std::string BuildSystemicEngineeringDossier(const AiQueryRequest& request);
 
 private:
     void WorkerLoop();

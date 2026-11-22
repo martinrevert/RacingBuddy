@@ -147,10 +147,13 @@ CarSetup:
     REQUIRE(rec.metadata.track.trackId == 191);
     REQUIRE(rec.laps.size() >= 4);
 
-    // Lap 0 is the outlap, laps 1..3 are clean flying laps
+    // Lap 0 is the outlap, Lap 1 is the first non-outlap (rolling-start/launch lap excluded from fast-lap/stint),
+    // and Laps 2..3 are valid flying laps
     REQUIRE(rec.laps[0].isOutLap);
     REQUIRE_FALSE(rec.laps[0].isValid);
-    REQUIRE(rec.laps[1].isValid);
+    REQUIRE(rec.laps[1].isFirstLaunchLap);
+    REQUIRE_FALSE(rec.laps[1].isValid);
+    REQUIRE_FALSE(rec.laps[2].isFirstLaunchLap);
     REQUIRE(rec.laps[2].isValid);
     REQUIRE(rec.laps[3].isValid);
     REQUIRE(rec.laps[2].lapTimeSeconds == Catch::Approx(96.0f).margin(0.2f));
@@ -240,4 +243,61 @@ TEST_CASE("Math channels stay finite even with NaN/Inf inputs", "[phase1][math][
         REQUIRE(std::isfinite(v));
     }
     REQUIRE(std::isfinite(rb::EstimateFrictionCircleRadiusG(badLap)));
+}
+
+TEST_CASE("Derived empirical tire math channels compute beta grip curve, Ackermann gradient, and dT/dt hotspot", "[phase1][math][tires]") {
+    rb::LapTelemetryData lap;
+    lap.lapNumber = 2;
+    lap.trackLengthMeters = 3660.0f;
+    lap.hasWheelSpeedData = true;
+    lap.hasSurfaceTempData = true;
+
+    constexpr int N = 60;
+    for (int i = 0; i < N; ++i) {
+        const float t = static_cast<float>(i) * 0.1f; // 10 Hz
+        lap.sampleTimeSec.push_back(t);
+        lap.lapDistPct.push_back(static_cast<float>(i) / static_cast<float>(N));
+        lap.lapDistMeters.push_back(static_cast<float>(i) * 20.0f);
+        lap.speedKmh.push_back(108.0f); // 30 m/s
+        lap.throttlePct.push_back(20.0f);
+        lap.brakePct.push_back(0.0f);
+        // High steering angle (90 deg -> 6.67 deg road wheel) vs low yaw (0.20 rad/s -> Ackermann ~0.98 deg) => positive Understeer gradient
+        lap.steerAngleDeg.push_back(90.0f);
+        lap.yawRateRadS.push_back(0.20f);
+        lap.latAccelG.push_back(i == 30 ? 1.25f : 0.90f);
+        lap.longAccelG.push_back(0.0f);
+        lap.velocityXMs.push_back(30.0f);
+        lap.velocityYMs.push_back(i == 30 ? 2.1f : 1.0f); // beta ~ 4.0 deg at peak G
+        lap.absActive.push_back(0.0f);
+        lap.flShockDeflMm.push_back(12.0f);
+        lap.frShockDeflMm.push_back(12.0f);
+        lap.rlShockDeflMm.push_back(10.0f);
+        lap.rrShockDeflMm.push_back(10.0f);
+        lap.flShockVelMmS.push_back(5.0f);
+        lap.frShockVelMmS.push_back(5.0f);
+        lap.rlShockVelMmS.push_back(5.0f);
+        lap.rrShockVelMmS.push_back(5.0f);
+
+        for (std::size_t c = 0; c < 4; ++c) {
+            // Front left heats fastest at sample 25 (+0.35 C in 0.1 s = 3.5 C/s at 500 m)
+            float carcassCm = 88.0f;
+            if (i >= 25) {
+                carcassCm = 88.35f + static_cast<float>(i - 25) * 0.1f;
+            }
+            lap.tireCarcassMiddleTempC[c].push_back(carcassCm);
+            lap.tireSurfaceMiddleTempC[c].push_back(carcassCm + (i == 25 ? 8.5f : 1.0f));
+            lap.tireHotPressurePsi[c].push_back(i == 30 ? 29.8f : 30.4f);
+            lap.wheelSpeedMs[c].push_back(c < 2 ? 28.5f : 31.5f);
+        }
+    }
+
+    const rb::MathChannelsData math = rb::ComputeMathChannels(lap, rb::gr86::GarageSetup{});
+    REQUIRE(math.hasEmpiricalTireModelData);
+    REQUIRE(math.peakLateralGripG == Catch::Approx(1.25f));
+    REQUIRE(math.optimalSlipAngleBetaDeg == Catch::Approx(4.004f).margin(0.1f));
+    REQUIRE(math.meanMidUndersteerGradDeg > 4.0f); // Clear positive Ackermann understeer gradient
+    REQUIRE(math.maxFrontThermalRateCS == Catch::Approx(3.5f).margin(0.1f));
+    REQUIRE(math.thermalHotspotDistMeters == Catch::Approx(500.0f));
+    REQUIRE(math.maxFrontSurfaceSpikeC == Catch::Approx(8.5f).margin(0.1f));
+    REQUIRE(math.peakGripHotPressurePsi[0] == Catch::Approx(29.8f));
 }

@@ -52,6 +52,15 @@ public:
     void SaveHudLayout() const;
     void SaveAppSettings() const;
     void RequestLayoutReset() noexcept { layoutBuilt_ = false; }
+    void SetAudioAssetsDir(std::filesystem::path dir) { settingsView_.SetAudioAssetsDir(std::move(dir)); }
+    void SetActiveVoiceBackends(std::string ttsName, std::string sttName) {
+        settingsView_.SetActiveVoiceBackends(std::move(ttsName), std::move(sttName));
+    }
+    [[nodiscard]] bool ConsumeVoiceReloadRequest() noexcept {
+        const bool req = reloadVoiceBackendsRequested_;
+        reloadVoiceBackendsRequested_ = false;
+        return req;
+    }
 
     // Loads a synthetic scenario or external file into the Garage Dashboard
     void LoadSyntheticScenario(SyntheticScenario scenario);
@@ -85,6 +94,7 @@ private:
     InputManager* inputManager_ = nullptr;
     bool focusSettingsRequested_ = false;
     bool showSettingsWindow_ = true;
+    bool reloadVoiceBackendsRequested_ = false;
 
     StorageRepository* repo_ = nullptr;
     TelemetryRecording recording_;

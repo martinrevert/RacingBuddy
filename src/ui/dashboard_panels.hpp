@@ -3,6 +3,7 @@
 #include "ai/llm_advisor.hpp"
 #include "analysis/setup_diagnostics.hpp"
 #include "analysis/telemetry_interpreter.hpp"
+#include "core/input_bindings.hpp"
 #include "core/telemetry_types.hpp"
 
 #include <mutex>
@@ -24,6 +25,9 @@ public:
     explicit AiTerminalPanel(ai::LlmAdvisor* advisor = nullptr);
 
     void SetAdvisor(ai::LlmAdvisor* advisor) noexcept { advisor_ = advisor; }
+    void SetGeminiApiKey(const std::string& apiKey) { geminiApiKey_ = apiKey; }
+    void LoadFromSettings(const AppSettings& settings);
+    [[nodiscard]] bool SyncChangesToSettings(AppSettings& settings);
     void Render(const TelemetryRecording& recording,
                 const TelemetryAnalysisResult& lapAnalysis,
                 const SetupDiagnosticReport& setupReport);
@@ -39,7 +43,11 @@ private:
     int providerIdx_ = 0; // 0=Ollama, 1=Gemini
     char ollamaModelBuf_[128] = "qwen2.5:7b";
     char ollamaEndpointBuf_[256] = "http://127.0.0.1:11434/api/chat";
-    char geminiModelBuf_[128] = "gemini-2.5-flash";
+    char geminiModelBuf_[128] = "gemini-3.5-flash-lite";
+    bool aiConfigDirty_ = false;
+    std::string geminiApiKey_;
+    int ollamaTimeoutSec_ = 60;
+    int geminiTimeoutSec_ = 30;
     char promptBuf_[512] = "";
 
     bool queryInFlight_ = false;

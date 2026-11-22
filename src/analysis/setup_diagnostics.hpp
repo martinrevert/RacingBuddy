@@ -53,8 +53,78 @@ struct ChassisBalanceMetrics {
   float aeroRearInstabilityPct = 0.0f;
   float frontDamperAsymRatio = 0.0f;
   float rearDamperAsymRatio = 0.0f;
+  float frontLowSpeedTimePct = 0.0f;
+  float frontHighSpeedTimePct = 0.0f;
+  float rearLowSpeedTimePct = 0.0f;
+  float rearHighSpeedTimePct = 0.0f;
   float maxFrontBumpstopMm = 0.0f;
   float bumpstopContactPct = 0.0f;
+
+  // Braking & electronics metrics
+  float absActivePctOfBraking = 0.0f;
+  float brakeOver80PctOfBraking = 0.0f;
+  float maxBrakePct = 0.0f;
+  float peakDecelG = 0.0f;
+
+  // Derived empirical tire-model & vehicle dynamics metrics
+  float optimalSlipAngleBetaDeg = 0.0f;
+  float peakLateralGripG = 0.0f;
+  float overSlipDropoffPct = 0.0f;
+  float meanEntryUndersteerGradDeg = 0.0f;
+  float meanMidUndersteerGradDeg = 0.0f;
+  float meanExitUndersteerGradDeg = 0.0f;
+  float maxFrontThermalRateCS = 0.0f;
+  float meanCorneringThermalRateCS = 0.0f;
+  float thermalHotspotDistMeters = 0.0f;
+  float maxFrontSurfaceSpikeC = 0.0f;
+  float peakBrakingSlipRatio = 0.0f;
+  float peakTractionSlipRatio = 0.0f;
+  std::array<float, 4> peakGripHotPressurePsi{30.0f, 30.0f, 30.0f, 30.0f};
+  bool hasEmpiricalTireModelData = false;
+};
+
+enum class GarageSectionStatus : uint8_t {
+  Optimal = 0,
+  Attention = 1,
+  ActionNeeded = 2
+};
+
+struct GarageSectionAssessment {
+  std::string sectionName; // TIRES, CHASSIS > FRONT, IN-CAR DIALS, FRONT CORNERS, REAR CORNERS, REAR
+  GarageSectionStatus status = GarageSectionStatus::Optimal;
+  std::string whatWorksWell;
+  std::string whatNeedsAdjustment;
+};
+
+struct SystemicPhaseBalance {
+  std::string phaseName; // Entrada, Apoyo Medio, Salida, Alta Velocidad Aero
+  float measuredUndersteerPct = 0.0f;
+  float measuredOversteerPct = 0.0f;
+  // Signed shift contributions (+ = more Understeer / Stability; - = more Oversteer / Rotation)
+  float barsShiftPct = 0.0f;
+  float springsShiftPct = 0.0f;
+  float perchRakeShiftPct = 0.0f;
+  float bumpstopShiftPct = 0.0f;
+  float dampersShiftPct = 0.0f;
+  float alignmentAeroShiftPct = 0.0f;
+  float netCombinedShiftPct = 0.0f;
+  bool stackingAlert = false;
+  std::string coordinationNote;
+};
+
+struct SystemicBalanceAnalysis {
+  float frontRollStiffnessShareCurrentPct = 55.0f;  // % RSD Delantero (Springs + ARBs + Bump Rubber)
+  float frontRollStiffnessShareProposedPct = 55.0f;
+  float staticRakeCurrentMm = 2.88f;                // Rear Ride Height - Front Ride Height
+  float staticRakeProposedMm = 2.88f;
+  float staticRakeDeltaMm = 0.0f;
+  float frontBumpstopClearanceCurrentMm = 20.0f;
+  float frontBumpstopClearanceProposedMm = 20.0f;
+  float frontBumpstopClearanceDeltaMm = 0.0f;
+  std::array<SystemicPhaseBalance, 4> phases{};
+  std::vector<std::string> systemicNotes;
+  bool hasCrossSubsystemConflict = false;
+  bool hasStackingRisk = false;
 };
 
 struct SetupDiagnosticReport {
@@ -66,6 +136,8 @@ struct SetupDiagnosticReport {
   ChassisBalanceMetrics balance;
   gr86::GarageSetup proposedSetup;
   std::vector<SetupChangeProposal> proposals;
+  std::array<GarageSectionAssessment, 6> sectionAssessments{};
+  SystemicBalanceAnalysis systemic;
   std::vector<std::string> warnings;
   std::string recommendationsJson;
 };

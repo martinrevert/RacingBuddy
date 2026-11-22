@@ -3,9 +3,69 @@
 
 #include <imgui.h>
 
+#include <algorithm>
+#include <cstdio>
+
 namespace rb::ui {
 
 AiTerminalPanel::AiTerminalPanel(ai::LlmAdvisor* advisor) : advisor_(advisor) {}
+
+void AiTerminalPanel::LoadFromSettings(const AppSettings& settings) {
+    providerIdx_ = std::clamp(settings.aiProviderIndex, 0, 1);
+    const std::string effOllamaModel = settings.ollamaModel.empty() ? "qwen2.5:7b" : settings.ollamaModel;
+    const std::string effOllamaEndpoint =
+        settings.ollamaEndpoint.empty() ? "http://127.0.0.1:11434/api/chat" : settings.ollamaEndpoint;
+    const std::string effGeminiModel =
+        settings.geminiModel.empty() ? "gemini-3.5-flash-lite" : settings.geminiModel;
+    std::snprintf(ollamaModelBuf_, sizeof(ollamaModelBuf_), "%s", effOllamaModel.c_str());
+    std::snprintf(ollamaEndpointBuf_, sizeof(ollamaEndpointBuf_), "%s", effOllamaEndpoint.c_str());
+    std::snprintf(geminiModelBuf_, sizeof(geminiModelBuf_), "%s", effGeminiModel.c_str());
+    ollamaTimeoutSec_ = std::clamp(settings.ollamaTimeoutSec, 10, 120);
+    geminiTimeoutSec_ = std::clamp(settings.geminiTimeoutSec, 10, 120);
+    geminiApiKey_ = settings.geminiApiKey;
+    aiConfigDirty_ = false;
+}
+
+bool AiTerminalPanel::SyncChangesToSettings(AppSettings& settings) {
+    if (!aiConfigDirty_) {
+        return false;
+    }
+    aiConfigDirty_ = false;
+
+    auto trimStr = [](const char* raw) {
+        std::string s(raw);
+        while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
+        while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+        return s;
+    };
+
+    bool changed = false;
+    if (settings.aiProviderIndex != providerIdx_) {
+        settings.aiProviderIndex = std::clamp(providerIdx_, 0, 1);
+        changed = true;
+    }
+    if (const std::string om = trimStr(ollamaModelBuf_); !om.empty() && om != settings.ollamaModel) {
+        settings.ollamaModel = om;
+        changed = true;
+    }
+    if (const std::string oe = trimStr(ollamaEndpointBuf_); !oe.empty() && oe != settings.ollamaEndpoint) {
+        settings.ollamaEndpoint = oe;
+        changed = true;
+    }
+    if (settings.ollamaTimeoutSec != ollamaTimeoutSec_) {
+        settings.ollamaTimeoutSec = std::clamp(ollamaTimeoutSec_, 10, 120);
+        changed = true;
+    }
+    if (const std::string gm = trimStr(geminiModelBuf_); !gm.empty() && gm != settings.geminiModel) {
+        settings.geminiModel = gm;
+        changed = true;
+    }
+    if (settings.geminiTimeoutSec != geminiTimeoutSec_) {
+        settings.geminiTimeoutSec = std::clamp(geminiTimeoutSec_, 10, 120);
+        changed = true;
+    }
+    return changed;
+}
 
 void AiTerminalPanel::PollCompletedResponse() {
     std::optional<ai::AiQueryResult> done;
@@ -48,7 +108,9 @@ void AiTerminalPanel::DispatchQuery(const std::string& question,
     req.config.ollamaEndpoint = ollamaEndpointBuf_;
     req.config.ollamaModel = ollamaModelBuf_;
     req.config.geminiModel = geminiModelBuf_;
-    req.config.timeoutMs = 10000;
+    req.config.geminiApiKey = geminiApiKey_;
+    const int activeTimeoutSec = (providerIdx_ == 0) ? ollamaTimeoutSec_ : geminiTimeoutSec_;
+    req.config.timeoutMs = std::clamp(activeTimeoutSec, 5, 120) * 1000;
 
     queryInFlight_ = true;
     advisor_->SubmitQueryAsync(std::move(req), [this](ai::AiQueryResult res) {
@@ -70,20 +132,37 @@ void AiTerminalPanel::Render(const TelemetryRecording& recording,
     ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "ASISTENTE DE INGENIERIA GR86");
     RenderSectionHelpButton("ai_terminal");
     const char* providers[] = {"Ollama (Local Loopback)", "Google Gemini API (HTTPS)"};
-    ImGui::Combo("Proveedor AI", &providerIdx_, providers, IM_ARRAYSIZE(providers));
+    if (ImGui::Combo("Proveedor AI", &providerIdx_, providers, IM_ARRAYSIZE(providers))) {
+        aiConfigDirty_ = true;
+    }
 
     if (providerIdx_ == 0) {
-        ImGui::InputText("Modelo Ollama", ollamaModelBuf_, sizeof(ollamaModelBuf_));
-        ImGui::InputText("Endpoint", ollamaEndpointBuf_, sizeof(ollamaEndpointBuf_));
+        if (ImGui::InputText("Modelo Ollama", ollamaModelBuf_, sizeof(ollamaModelBuf_))) {
+            aiConfigDirty_ = true;
+        }
+        if (ImGui::InputText("Endpoint", ollamaEndpointBuf_, sizeof(ollamaEndpointBuf_))) {
+            aiConfigDirty_ = true;
+        }
+        if (ImGui::SliderInt("Timeout Ollama (s)", &ollamaTimeoutSec_, 10, 120)) {
+            aiConfigDirty_ = true;
+        }
     } else {
-        ImGui::InputText("Modelo Gemini", geminiModelBuf_, sizeof(geminiModelBuf_));
+        if (ImGui::InputText("Modelo Gemini", geminiModelBuf_, sizeof(geminiModelBuf_))) {
+            aiConfigDirty_ = true;
+        }
+        if (ImGui::SliderInt("Timeout Gemini (s)", &geminiTimeoutSec_, 10, 120)) {
+            aiConfigDirty_ = true;
+        }
         ai::LlmConfig tmpCfg{};
+        tmpCfg.geminiApiKey = geminiApiKey_;
         const bool hasKey = !ai::LlmAdvisor::ResolveGeminiApiKey(tmpCfg).empty();
-        if (hasKey) {
+        if (!geminiApiKey_.empty()) {
+            ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.45f, 1.0f), "Gemini API Key activa (desde Settings).");
+        } else if (hasKey) {
             ImGui::TextColored(ImVec4(0.3f, 0.9f, 0.45f, 1.0f), "GEMINI_API_KEY detectada en entorno.");
         } else {
             ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f),
-                               "Sin GEMINI_API_KEY (se usara fallback determinista Nivel 1).");
+                               "Sin Gemini API Key (configurala en Settings o GEMINI_API_KEY; fallback Nivel 1).");
         }
     }
 
@@ -123,7 +202,8 @@ void AiTerminalPanel::Render(const TelemetryRecording& recording,
         ImGui::Separator();
     }
     if (queryInFlight_) {
-        ImGui::TextDisabled("Consultando al ingeniero (timeout maximo 10 s)...");
+        const int activeTimeoutSec = (providerIdx_ == 0) ? ollamaTimeoutSec_ : geminiTimeoutSec_;
+        ImGui::TextDisabled("Consultando al ingeniero (timeout maximo %d s)...", activeTimeoutSec);
     }
     ImGui::EndChild();
 

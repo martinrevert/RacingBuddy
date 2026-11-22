@@ -24,6 +24,7 @@ TEST_CASE("Default AppSettings leave all shortcuts unbound so user assigns them"
     REQUIRE_FALSE(defaults.toggleHudBinding.IsBound());
     REQUIRE_FALSE(defaults.startInHudMode);
     REQUIRE(defaults.unitSystem == rb::UnitSystem::Metric);
+    REQUIRE(defaults.geminiModel == "gemini-3.5-flash-lite");
 }
 
 TEST_CASE("UnitSystem converts Metric (kPa/C/kmh/mm/Nmm/L) and Imperial (psi/F/mph/in/lbsin/gal)", "[settings][units]") {
@@ -34,6 +35,10 @@ TEST_CASE("UnitSystem converts Metric (kPa/C/kmh/mm/Nmm/L) and Imperial (psi/F/m
     REQUIRE(rb::FormatLengthFineValue(25.4f, rb::UnitSystem::Imperial) == "1.00 in");
     REQUIRE(rb::FormatSpringValue(43.8f, rb::UnitSystem::Metric) == "43.8 N/mm");
     REQUIRE(rb::FormatSpringValue(43.8f, rb::UnitSystem::Imperial) == "250 lbs/in");
+    REQUIRE(rb::FormatLapTimeMmSsMs(96.234f) == "01:36.234");
+    REQUIRE(rb::FormatLapTimeMmSsMs(59.9999f) == "01:00.000");
+    REQUIRE(rb::FormatLapTimeMmSsMs(125.005f) == "02:05.005");
+    REQUIRE(rb::FormatLapTimeMmSsMs(0.0f) == "--:--.---");
 }
 
 TEST_CASE("AppSettings persists keyboard and steering wheel/joystick bindings to JSON", "[settings][input]") {
@@ -54,6 +59,13 @@ TEST_CASE("AppSettings persists keyboard and steering wheel/joystick bindings to
     cfg.audioDuckingEnabled = false;
     cfg.audioDuckingAttenuation = 0.30f;
     cfg.preferPiperTts = true;
+    cfg.aiProviderIndex = 1;
+    cfg.ollamaModel = "llama3.1:8b";
+    cfg.ollamaEndpoint = "http://127.0.0.1:11434/api/chat";
+    cfg.ollamaTimeoutSec = 90;
+    cfg.geminiApiKey = "AIzaSyTestKey123456";
+    cfg.geminiModel = "gemini-2.5-pro";
+    cfg.geminiTimeoutSec = 45;
 
     REQUIRE(rb::SaveAppSettingsFile(cfgPath, cfg).has_value());
 
@@ -82,6 +94,12 @@ TEST_CASE("AppSettings persists keyboard and steering wheel/joystick bindings to
     REQUIRE_FALSE(loaded.audioDuckingEnabled);
     REQUIRE(loaded.audioDuckingAttenuation == Catch::Approx(0.30f));
     REQUIRE(loaded.preferPiperTts);
+    REQUIRE(loaded.aiProviderIndex == 1);
+    REQUIRE(loaded.ollamaModel == "llama3.1:8b");
+    REQUIRE(loaded.ollamaTimeoutSec == 90);
+    REQUIRE(loaded.geminiApiKey == "AIzaSyTestKey123456");
+    REQUIRE(loaded.geminiModel == "gemini-2.5-pro");
+    REQUIRE(loaded.geminiTimeoutSec == 45);
 }
 
 TEST_CASE("InputManager correctly classifies modifier virtual keys", "[settings][input]") {

@@ -187,6 +187,20 @@ void PttController::SetContext(TelemetryRecording recording,
     setupReport_ = std::move(setup);
 }
 
+void PttController::SetGeminiApiKey(std::string apiKey) {
+    std::lock_guard<std::mutex> lock(contextMutex_);
+    geminiApiKey_ = std::move(apiKey);
+}
+
+void PttController::SetGeminiModel(std::string model) {
+    std::lock_guard<std::mutex> lock(contextMutex_);
+    geminiModel_ = model.empty() ? "gemini-3.5-flash-lite" : std::move(model);
+}
+
+std::string PttController::ActiveBackendName() const {
+    return sttBackend_ ? std::string(sttBackend_->Name()) : "Inactivo";
+}
+
 void PttController::RecordAndProcessQuery() {
     uint32_t sampleRate = 16000;
     const auto isHeldFn = [this]() -> bool {
@@ -207,6 +221,13 @@ void PttController::RecordAndProcessQuery() {
         req.recording = recording_;
         req.lapAnalysis = analysis_;
         req.setupReport = setupReport_;
+        req.config.geminiApiKey = geminiApiKey_;
+        if (!geminiModel_.empty()) {
+            req.config.geminiModel = geminiModel_;
+        }
+        if (!geminiApiKey_.empty()) {
+            req.config.provider = ai::LlmProvider::GoogleGemini;
+        }
     }
 
     const float distM = pipeline_ ? pipeline_->ReadLatestSnapshot().lapDistMeters : 0.0f;

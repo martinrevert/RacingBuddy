@@ -38,6 +38,12 @@ inline constexpr float kTargetCrossWeightPct = 50.0f;
 inline constexpr float kOptimalBrakeMinPct = 0.65f;
 inline constexpr float kOptimalBrakeMaxPct = 0.80f;
 inline constexpr float kWheelbaseMeters = 2.575f;
+inline constexpr float kSteeringRatio = 13.5f;
+inline constexpr float kOptimalUpshiftRpm = 7100.0f;
+inline constexpr float kOptimalTireTempMinC = 85.0f;
+inline constexpr float kOptimalTireTempRaceMaxC = 100.0f;
+inline constexpr float kOptimalTireTempPeakMaxC = 105.0f;
+inline constexpr float kMaxCamberTempSpreadC = 7.0f;
 
 enum class BrakePadCompound : uint8_t {
     LowFriction = 0,
@@ -90,6 +96,11 @@ struct GarageSetup {
     float frontSpringPerchOffsetMm = 0.0f;
     float rearSpringPerchOffsetMm = 0.0f;
     float frontBumpRubberLengthMm = 20.0f; // Front axle ONLY on GR86
+
+    // Per-corner static garage readings (Official Toyota GR86 Manual V2 defaults, LF/RF/LR/RR)
+    std::array<float, 4> cornerWeightLbs{816.0f, 778.0f, 721.0f, 681.0f};
+    std::array<float, 4> rideHeightMm{112.85f, 112.83f, 115.72f, 115.72f};
+    std::array<float, 4> cornerSpringPerchOffsetMm{87.50f, 92.00f, 73.00f, 78.51f};
 
     // Anti-Roll Bars
     FrontArbSize frontArbSize = FrontArbSize::Soft;
@@ -153,8 +164,12 @@ struct TelemetrySample {
     std::array<float, 4> shockDeflM{};
     std::array<float, 4> shockVelMs{};
     std::array<float, 4> tirePressureKpa{};
-    std::array<std::array<float, 3>, 4> tireTempC{}; // [corner][O, M, I]
+    std::array<std::array<float, 3>, 4> tireTempC{};        // Carcass [corner][O, M, I]
+    std::array<std::array<float, 3>, 4> tireSurfaceTempC{}; // Surface [corner][O, M, I]
     std::array<std::array<float, 3>, 4> tireWearPct{};
+    std::array<float, 4> wheelSpeedMs{};                    // LFspeed, RFspeed, LRspeed, RRspeed
+    bool hasWheelSpeedChannels = false;
+    bool hasSurfaceTempChannels = false;
 
     bool brakeAbsActive = false;
     bool isInPitLane = false;
@@ -226,6 +241,7 @@ struct LapTelemetryData {
     float trackLengthMeters = 0.0f;
     int32_t incidentCount = 0;
     bool isOutLap = false;
+    bool isFirstLaunchLap = false; // First non-outlap (rolling start / variable launch distance) excluded from fast-lap stint & Ghost
     bool isValid = false;
 
     float fuelStartLiters = 0.0f;
@@ -257,6 +273,14 @@ struct LapTelemetryData {
     std::vector<float> frShockVelMmS;
     std::vector<float> rlShockVelMmS;
     std::vector<float> rrShockVelMmS;
+
+    // Per-sample GR86 .ibt tire-model channels (Carcass CM, Surface M, Hot Pressures, Wheel Speeds)
+    std::array<std::vector<float>, 4> tireCarcassMiddleTempC;
+    std::array<std::vector<float>, 4> tireSurfaceMiddleTempC;
+    std::array<std::vector<float>, 4> tireHotPressurePsi;
+    std::array<std::vector<float>, 4> wheelSpeedMs;
+    bool hasWheelSpeedData = false;
+    bool hasSurfaceTempData = false;
 
     [[nodiscard]] std::size_t size() const noexcept { return lapDistPct.size(); }
     [[nodiscard]] bool empty() const noexcept { return lapDistPct.empty(); }

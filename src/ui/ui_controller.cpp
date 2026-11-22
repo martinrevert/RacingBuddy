@@ -118,6 +118,7 @@ void UIController::Initialize(StorageRepository *repo,
   manualDashboardOverride_ = !startInHud;
   hudEditMode_ = false;
   workbenchView_.SetUnitSystem(settings_.unitSystem);
+  aiTerminalPanel_.LoadFromSettings(settings_);
   ClearSessionData();
 }
 
@@ -275,10 +276,21 @@ bool UIController::LoadIbtFromPath(const std::string &pathUtf8) {
 
   int firstIdx = recording_.laps.empty() ? -1 : 0;
   for (int i = 0; i < static_cast<int>(recording_.laps.size()); ++i) {
-    if (!recording_.laps[static_cast<std::size_t>(i)].isOutLap &&
-        recording_.laps[static_cast<std::size_t>(i)].lapTimeSeconds > 1.0f) {
+    const auto &lap = recording_.laps[static_cast<std::size_t>(i)];
+    if (!lap.isOutLap && !lap.isFirstLaunchLap && lap.isValid &&
+        lap.lapTimeSeconds > 1.0f) {
       firstIdx = i;
       break;
+    }
+  }
+  if (firstIdx == 0 && !recording_.laps.empty() &&
+      (recording_.laps[0].isOutLap || recording_.laps[0].isFirstLaunchLap)) {
+    for (int i = 0; i < static_cast<int>(recording_.laps.size()); ++i) {
+      if (!recording_.laps[static_cast<std::size_t>(i)].isOutLap &&
+          recording_.laps[static_cast<std::size_t>(i)].lapTimeSeconds > 1.0f) {
+        firstIdx = i;
+        break;
+      }
     }
   }
   SelectLap(firstIdx);
@@ -546,7 +558,11 @@ void UIController::RenderGarageDashboard() {
       });
   setupView_.Render(recording_, currentSetupReport_, repo_,
                     settings_.unitSystem);
+  aiTerminalPanel_.SetGeminiApiKey(settings_.geminiApiKey);
   aiTerminalPanel_.Render(recording_, currentAnalysis_, currentSetupReport_);
+  if (aiTerminalPanel_.SyncChangesToSettings(settings_)) {
+    SaveAppSettings();
+  }
 
   if (showSettingsWindow_) {
     if (focusSettingsRequested_) {
@@ -562,6 +578,9 @@ void UIController::RenderGarageDashboard() {
         workbenchView_.SetUnitSystem(settings_.unitSystem);
         SelectLap(selectedLapIdx_);
       }
+    }
+    if (res.reloadVoiceBackends) {
+      reloadVoiceBackendsRequested_ = true;
     }
   }
 }
@@ -620,27 +639,66 @@ void UIController::RenderSessionManagerPanel() {
   ImGui::Separator();
 
   if (ghostManager_.HasActiveGhost()) {
-    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f),
-                       "Referencia Activa: %.3f s",
-                       ghostManager_.ActiveLapTimeSeconds());
+    ImGui::TextColored(ImVec4(0.82f, 0.42f, 1.0f, 1.0f),
+                       "Referencia Activa: %s",
+                       FormatLapTimeMmSsMs(ghostManager_.ActiveLapTimeSeconds()).c_str());
   } else {
     ImGui::TextDisabled("Sin vuelta de referencia cargada.");
   }
 
   ImGui::Separator();
   ImGui::Text("Vueltas de la Sesion (%zu):", recording_.laps.size());
+  ImGui::TextDisabled("Colores: Record (violeta) | Buen ritmo <=1s (verde) | Fuera ritmo (naranja) | Incidente (rojo)");
+
+  // Find fastest valid clean lap in the current recording for Record / Pace classification
+  float bestCleanTime = 0.0f;
+  int bestCleanIdx = -1;
+  for (int i = 0; i < static_cast<int>(recording_.laps.size()); ++i) {
+    const auto &l = recording_.laps[static_cast<std::size_t>(i)];
+    if (l.isValid && !l.isOutLap && !l.isFirstLaunchLap &&
+        l.incidentCount == 0 && l.lapTimeSeconds > 5.0f) {
+      if (bestCleanIdx < 0 || l.lapTimeSeconds < bestCleanTime) {
+        bestCleanTime = l.lapTimeSeconds;
+        bestCleanIdx = i;
+      }
+    }
+  }
+
   ImGui::BeginChild("LapList", ImVec2(-1.0f, -1.0f), true);
   for (int i = 0; i < static_cast<int>(recording_.laps.size()); ++i) {
     const auto &lap = recording_.laps[static_cast<std::size_t>(i)];
-    char label[128];
-    std::snprintf(label, sizeof(label), "Vuelta %2d | %6.3f s | %s%s",
-                  lap.lapNumber, lap.lapTimeSeconds,
-                  lap.isOutLap ? "OUTLAP"
-                               : (lap.isValid ? "LIMPIA" : "INCIDENTE"),
-                  lap.incidentCount > 0 ? " (1x+)" : "");
+    const char *tag = "BUEN RITMO";
+    ImVec4 textColor(0.28f, 0.92f, 0.45f, 1.0f); // Green = good pace
+
+    if (lap.isOutLap) {
+      tag = "OUTLAP";
+      textColor = ImVec4(0.60f, 0.64f, 0.70f, 1.0f); // Gray
+    } else if (lap.isFirstLaunchLap) {
+      tag = "LARGADA 1 (Excluida)";
+      textColor = ImVec4(0.60f, 0.64f, 0.70f, 1.0f); // Gray
+    } else if (lap.incidentCount > 0) {
+      tag = "INCIDENTE";
+      textColor = ImVec4(1.0f, 0.36f, 0.36f, 1.0f); // Red
+    } else if (!lap.isValid) {
+      tag = "INCOMPLETA";
+      textColor = ImVec4(0.60f, 0.64f, 0.70f, 1.0f); // Gray
+    } else if (i == bestCleanIdx) {
+      tag = "RECORD";
+      textColor = ImVec4(0.82f, 0.42f, 1.0f, 1.0f); // Purple = session record
+    } else if (bestCleanIdx >= 0 && (lap.lapTimeSeconds - bestCleanTime) > 1.0f) {
+      tag = "FUERA DE RITMO";
+      textColor = ImVec4(1.0f, 0.72f, 0.22f, 1.0f); // Orange/amber = off-pace (>1.0s)
+    }
+
+    char label[144];
+    std::snprintf(label, sizeof(label), "Vuelta %2d | %s | %s%s",
+                  lap.lapNumber, FormatLapTimeMmSsMs(lap.lapTimeSeconds).c_str(),
+                  tag, lap.incidentCount > 0 ? " (1x+)" : "");
+    ImGui::PushStyleColor(ImGuiCol_Text, textColor);
     if (ImGui::Selectable(label, selectedLapIdx_ == i)) {
       SelectLap(i);
     }
+    ImGui::PopStyleColor();
   }
   ImGui::EndChild();
 

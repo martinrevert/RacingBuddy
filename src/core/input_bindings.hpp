@@ -53,6 +53,13 @@ struct AppSettings {
     float audioDuckingAttenuation = 0.45f;
     bool preferPiperTts = false;
     bool preferWhisperStt = false;
+    int aiProviderIndex = 0; // 0 = Ollama Local, 1 = Google Gemini
+    std::string ollamaModel = "qwen2.5:7b";
+    std::string ollamaEndpoint = "http://127.0.0.1:11434/api/chat";
+    int ollamaTimeoutSec = 60;
+    std::string geminiApiKey;
+    std::string geminiModel = "gemini-3.5-flash-lite";
+    int geminiTimeoutSec = 30;
 
     void ResetShortcutDefaults() noexcept;
 };

@@ -3,6 +3,7 @@
 #include "ai/setup_guardrail.hpp"
 #include "analysis/setup_diagnostics.hpp"
 #include "analysis/telemetry_interpreter.hpp"
+#include "core/i18n.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -18,7 +19,10 @@ namespace rb::ai {
 
 enum class LlmProvider : uint8_t {
     OllamaLocal = 0,
-    GoogleGemini = 1
+    GoogleGemini = 1,
+    AnthropicClaude = 2,
+    OpenAI = 3,
+    OpenRouter = 4
 };
 
 struct LlmConfig {
@@ -27,8 +31,17 @@ struct LlmConfig {
     std::string ollamaModel = "qwen2.5:7b";
     std::string geminiEndpoint = "https://generativelanguage.googleapis.com";
     std::string geminiModel = "gemini-3.5-flash-lite";
-    std::string geminiApiKey; // Optional override; falls back to GEMINI_API_KEY env var
-    int timeoutMs = 45000;    // Allows local Ollama cold-load + rich systemic dossier generation
+    std::string geminiApiKey;     // Optional override; falls back to GEMINI_API_KEY env var
+    std::string claudeEndpoint = "https://api.anthropic.com/v1/messages";
+    std::string claudeModel = "claude-sonnet-4-20250514";
+    std::string claudeApiKey;     // Optional override; falls back to ANTHROPIC_API_KEY env var
+    std::string openaiEndpoint = "https://api.openai.com/v1/chat/completions";
+    std::string openaiModel = "gpt-4o-mini";
+    std::string openaiApiKey;     // Optional override; falls back to OPENAI_API_KEY env var
+    std::string openrouterEndpoint = "https://openrouter.ai/api/v1/chat/completions";
+    std::string openrouterModel = "anthropic/claude-sonnet-4";
+    std::string openrouterApiKey; // Optional override; falls back to OPENROUTER_API_KEY env var
+    int timeoutMs = 45000;        // Allows local Ollama cold-load + rich systemic dossier generation
 };
 
 struct AiQueryRequest {
@@ -36,7 +49,14 @@ struct AiQueryRequest {
     TelemetryRecording recording;
     TelemetryAnalysisResult lapAnalysis;
     SetupDiagnosticReport setupReport;
+    std::vector<CornerSegmentMetrics> cornerSegments;
+    float historicalTrackRecordSec = 0.0f; // Best historical lap in SQLite for this track_id
+    float activeGhostLapSec = 0.0f;        // Active Ghost reference lap time
+    std::string activeGhostOrigin;         // Origin label of active Ghost
+    std::vector<std::pair<std::string, std::string>> conversationHistory; // Recent (question, answer) pairs
+    bool isVoiceRadio = false;             // True for PTT radio queries (concise spoken reply)
     LlmConfig config;
+    AppLanguage language = GetActiveLanguage();
 };
 
 struct AiQueryResult {
@@ -68,6 +88,9 @@ public:
                                                                   std::string reason);
 
     [[nodiscard]] static std::string ResolveGeminiApiKey(const LlmConfig& config);
+    [[nodiscard]] static std::string ResolveClaudeApiKey(const LlmConfig& config);
+    [[nodiscard]] static std::string ResolveOpenAiApiKey(const LlmConfig& config);
+    [[nodiscard]] static std::string ResolveOpenRouterApiKey(const LlmConfig& config);
     [[nodiscard]] static std::string BuildSystemicEngineeringDossier(const AiQueryRequest& request);
 
 private:

@@ -52,7 +52,7 @@ namespace {
         "front rebound stiffness", "rear rebound stiffness",
         "front spring perch offset", "rear spring perch offset",
         "rear wing angle", "rear wing",
-        "front camber", "rear camber",
+        "front camber",
         "front toe-in", "front toe",
         "rear toe-in", "rear toe",
         "cold tire pressure", "starting pressure",
@@ -75,10 +75,12 @@ Result<void> ValidateAiProposalItem(const SetupChangeProposal& proposal) {
         return ErrorCode::GuardrailViolation;
     }
 
-    // 1. Forbidden concepts regardless of component label
-    if (ContainsAny(compLower, {"bias", "rear bump rubber", "differential", "diff", "ride height rear direct"}) ||
-        ContainsAny(propLower, {"brake bias", "rear bump rubber"}) ||
-        ContainsAny(reasonLower, {"move brake bias", "adjust brake bias", "cambiar reparto de frenada"})) {
+    // 1. Forbidden concepts regardless of component label (GR86 iRacing garage limits)
+    if (ContainsAny(compLower, {"bias", "reparto", "rear bump rubber", "tope trasero",
+                                "rear camber", "camber trasero", "caida trasera",
+                                "differential", "diferencial", "diff", "ride height rear direct"}) ||
+        ContainsAny(propLower, {"brake bias", "rear bump rubber", "reparto de fren", "rear camber"}) ||
+        ContainsAny(reasonLower, {"move brake bias", "adjust brake bias", "cambiar reparto de fren"})) {
         return ErrorCode::GuardrailViolation;
     }
 
@@ -124,9 +126,13 @@ Result<void> ValidateAiProposalItem(const SetupChangeProposal& proposal) {
             return ErrorCode::GuardrailViolation; // Never Rear Toe-out
         }
     } else if (compLower == "cold tire pressure" || compLower == "starting pressure") {
-        float psi = 0.0f;
-        if (ExtractFirstFloat(propLower, psi)) {
-            if (psi < 20.0f || psi > 30.5f) return ErrorCode::GuardrailViolation;
+        float val = 0.0f;
+        if (ExtractFirstFloat(propLower, val)) {
+            if (propLower.find("kpa") != std::string::npos) {
+                if (val < 171.5f || val > 225.0f) return ErrorCode::GuardrailViolation;
+            } else {
+                if (val < 24.9f || val > 32.5f) return ErrorCode::GuardrailViolation;
+            }
         }
     } else if (compLower == "abs setting" || compLower == "tc setting") {
         float lvl = 0.0f;
@@ -233,7 +239,9 @@ Result<void> ValidateAiProposalItem(const SetupChangeProposal& proposal) {
     }
 }
 
-void ParseProposalObject(simdjson::ondemand::object& pObj, AiValidatedResponse& out) {
+void ParseProposalObject(simdjson::ondemand::object& pObj,
+                         AiValidatedResponse& out,
+                         AppLanguage lang) {
     SetupChangeProposal p{};
     for (auto field : pObj) {
         std::string_view rawKey;
@@ -264,7 +272,8 @@ void ParseProposalObject(simdjson::ondemand::object& pObj, AiValidatedResponse& 
         out.acceptedProposals.push_back(std::move(p));
     } else {
         out.rejectedProposals.push_back(
-            "Bloqueado por guardrail GR86: [" + p.component + " -> " + p.proposedValue + "]");
+            std::string(Tr(lang, "Bloqueado por guardrail GR86: [", "Blocked by GR86 guardrail: [")) +
+            p.component + " -> " + p.proposedValue + "]");
     }
 }
 
@@ -274,7 +283,10 @@ void AppendWithSeparator(std::string& dst, std::string_view part) {
     dst.append(part);
 }
 
-void ParseRootObject(simdjson::ondemand::object& root, AiValidatedResponse& out, std::string& fallbackSummary) {
+void ParseRootObject(simdjson::ondemand::object& root,
+                     AiValidatedResponse& out,
+                     std::string& fallbackSummary,
+                     AppLanguage lang) {
     for (auto field : root) {
         std::string_view rawKey;
         if (field.unescaped_key().get(rawKey) != simdjson::SUCCESS) continue;
@@ -300,14 +312,14 @@ void ParseRootObject(simdjson::ondemand::object& root, AiValidatedResponse& out,
                     for (auto elem : arr) {
                         simdjson::ondemand::object pObj;
                         if (elem.get_object().get(pObj) == simdjson::SUCCESS) {
-                            ParseProposalObject(pObj, out);
+                            ParseProposalObject(pObj, out, lang);
                         }
                     }
                 }
             } else if (t == simdjson::ondemand::json_type::object) {
                 simdjson::ondemand::object pObj;
                 if (fVal.get_object().get(pObj) == simdjson::SUCCESS) {
-                    ParseProposalObject(pObj, out);
+                    ParseProposalObject(pObj, out, lang);
                 }
             }
         } else {
@@ -319,7 +331,7 @@ void ParseRootObject(simdjson::ondemand::object& root, AiValidatedResponse& out,
     }
 }
 
-Result<AiValidatedResponse> ParseAndValidateAiSetupJson(std::string_view jsonText) {
+Result<AiValidatedResponse> ParseAndValidateAiSetupJson(std::string_view jsonText, AppLanguage lang) {
     if (jsonText.empty()) {
         return ErrorCode::ParseError;
     }
@@ -345,7 +357,7 @@ Result<AiValidatedResponse> ParseAndValidateAiSetupJson(std::string_view jsonTex
 
         AiValidatedResponse out{};
         std::string fallbackSummary;
-        ParseRootObject(root, out, fallbackSummary);
+        ParseRootObject(root, out, fallbackSummary, lang);
 
         if (out.summary.empty() && !fallbackSummary.empty()) {
             out.summary = std::move(fallbackSummary);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "analysis/tire_calculator.hpp"
 #include "core/result.hpp"
 #include "core/telemetry_types.hpp"
 
@@ -76,6 +77,11 @@ public:
     [[nodiscard]] Result<int64_t> SaveSetupProfile(const StoredSetupProfile& profile);
     [[nodiscard]] Result<std::vector<StoredSetupProfile>> ListSetupProfilesForTrack(int64_t trackId) const;
 
+    // Empirical tire calibration profiles (trackId == 0 for global GR86 build, > 0 for track override)
+    [[nodiscard]] Result<void> SaveTireCalibration(const TireCalibrationProfile& profile);
+    [[nodiscard]] Result<std::optional<TireCalibrationProfile>> LoadTireCalibration(int64_t trackId) const;
+    [[nodiscard]] Result<void> ClearTireCalibration(int64_t trackId);
+
     // Compression helpers exposed for testing
     [[nodiscard]] static Result<std::vector<uint8_t>> CompressGhostSamples(const std::vector<GhostSample>& samples);
     [[nodiscard]] static Result<std::vector<GhostSample>> DecompressGhostSamples(const void* data, std::size_t sizeBytes);
@@ -83,6 +89,7 @@ public:
 private:
     Result<void> ExecuteSql(const char* sql) const;
     Result<void> ApplyMigrations(const std::filesystem::path& migrationsDir) const;
+    void PurgeCorruptGhostLaps() const;
 
     sqlite3* db_ = nullptr;
 };

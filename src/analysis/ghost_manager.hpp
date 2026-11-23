@@ -28,13 +28,22 @@ class GhostManager {
 public:
     GhostManager() = default;
 
+    // Strict clean-RECORD eligibility rule shared across GhostManager, UI, and StorageRepository.
+    [[nodiscard]] static bool IsLapEligibleForGhost(const LapTelemetryData& lap) noexcept;
+
+    // Physical sanity check guarding against corrupt/partial/launch blobs or impossible lap times.
+    [[nodiscard]] static bool IsValidGhostSampleSet(float lapTimeSeconds,
+                                                      const std::vector<GhostSample>& samples,
+                                                      float trackLengthMeters = 0.0f) noexcept;
+
     // Converts a LapTelemetryData recording into GhostSample[] (sorted strictly by LapDistPct).
     [[nodiscard]] static std::vector<GhostSample> BuildGhostSamplesFromLap(const LapTelemetryData& lap);
 
     // Sets a Ghost directly in memory.
     [[nodiscard]] Result<void> SetActiveGhost(int64_t trackId,
                                               float lapTimeSeconds,
-                                              std::vector<GhostSample> samples);
+                                              std::vector<GhostSample> samples,
+                                              float trackLengthMeters = 0.0f);
 
     // Auto-bootstrap & auto-update policy (AGENTS.md Section 4A):
     // Returns true if the candidate clean lap replaced or bootstrapped the active Ghost.
@@ -42,7 +51,9 @@ public:
                                             StorageRepository* repo = nullptr);
 
     // Loads historical best Ghost for trackId from SQLite3.
-    [[nodiscard]] Result<bool> LoadBestFromRepository(StorageRepository& repo, int64_t trackId);
+    [[nodiscard]] Result<bool> LoadBestFromRepository(StorageRepository& repo,
+                                                      int64_t trackId,
+                                                      float trackLengthMeters = 0.0f);
 
     void Clear() noexcept;
 

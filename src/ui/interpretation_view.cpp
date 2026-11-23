@@ -1,4 +1,5 @@
 #include "ui/interpretation_view.hpp"
+#include "core/i18n.hpp"
 #include "ui/help_widget.hpp"
 
 #include <imgui.h>
@@ -7,31 +8,69 @@ namespace rb::ui {
 
 void InterpretationView::Render(const TelemetryAnalysisResult& analysis,
                                 const JumpToZoneCallback& onJumpToZone) {
-    if (!ImGui::Begin("Interpretacion del Ingeniero de Pista")) {
+    const AppLanguage lang = GetActiveLanguage();
+    if (!ImGui::Begin(Tr(lang,
+                         "Interpretacion del Ingeniero de Pista###InterpretationWindow",
+                         "Trackside Engineer Interpretation###InterpretationWindow"))) {
         ImGui::End();
         return;
     }
 
     if (!analysis.hasValidData) {
-        ImGui::TextDisabled("Carga una vuelta (.ibt, Garage61 o escenario sintetico) para generar el diagnostico pedagogico.");
+        ImGui::TextDisabled("%s", Tr(lang,
+                                     "Carga una vuelta (.ibt o Garage61 JSON) o conecta iRacing para generar el diagnostico pedagogico.",
+                                     "Load a real lap (.ibt or Garage61 JSON) or connect iRacing to generate the trackside diagnostic."));
         RenderSectionHelpButton("interpretation_panel");
         ImGui::End();
         return;
     }
 
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f),
-                       "DIAGNOSTICO ANALITICO (Tecnica Piloto -> Chasis GR86)");
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang,
+                          "DIAGNOSTICO ANALITICO (Tecnica Piloto -> Chasis GR86)",
+                          "ANALYTICAL DIAGNOSTIC (Driver Technique -> GR86 Chassis)"));
     RenderSectionHelpButton("interpretation_panel");
     ImGui::Separator();
 
-    // Quick telemetry badges
+    // Quick telemetry KPI badges (wrapping cleanly across two compact rows when P1 sensors exist)
     ImGui::Text("Trail-Braking Overlap: %.1f%%", analysis.trailBrakingOverlapPct);
-    ImGui::SameLine(240.0f);
+    ImGui::SameLine(230.0f);
     if (analysis.frontBumpstopPenetrationMm > 0.5f) {
         ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.35f, 1.0f),
-                           "Topes Delanteros: +%.1f mm", analysis.frontBumpstopPenetrationMm);
+                           Tr(lang, "Topes Delanteros: +%.1f mm", "Front Bumpstops: +%.1f mm"),
+                           analysis.frontBumpstopPenetrationMm);
     } else {
-        ImGui::TextColored(ImVec4(0.35f, 0.9f, 0.45f, 1.0f), "Topes Delanteros: Libre");
+        ImGui::TextColored(ImVec4(0.35f, 0.9f, 0.45f, 1.0f), "%s",
+                           Tr(lang, "Topes Delanteros: Libre", "Front Bumpstops: Clear"));
+    }
+
+    if (analysis.hasRealRideHeightData || analysis.hasBrakeAbsCutData || analysis.hasSteeringTorqueData) {
+        bool firstBadge = true;
+        if (analysis.hasRealRideHeightData) {
+            const ImVec4 spCol = (analysis.minSplitterRideHeightMm < 5.0f)
+                                     ? ImVec4(1.0f, 0.38f, 0.34f, 1.0f)
+                                     : ImVec4(0.45f, 0.92f, 0.60f, 1.0f);
+            ImGui::TextColored(spCol, Tr(lang, "Splitter Min: %.1f mm", "Splitter Min: %.1f mm"),
+                               analysis.minSplitterRideHeightMm);
+            firstBadge = false;
+        }
+        if (analysis.hasBrakeAbsCutData) {
+            if (!firstBadge) ImGui::SameLine(0.0f, 16.0f);
+            const ImVec4 absCol = (analysis.maxBrakeAbsCutPct > 35.0f)
+                                      ? ImVec4(1.0f, 0.72f, 0.28f, 1.0f)
+                                      : ImVec4(0.75f, 0.85f, 0.95f, 1.0f);
+            ImGui::TextColored(absCol, Tr(lang, "Recorte ABS: %.0f%%", "ABS Cut: %.0f%%"),
+                               analysis.maxBrakeAbsCutPct);
+            firstBadge = false;
+        }
+        if (analysis.hasSteeringTorqueData) {
+            if (!firstBadge) ImGui::SameLine(0.0f, 16.0f);
+            const ImVec4 ffbCol = (analysis.frontTireTorqueDropoffPct > 10.0f)
+                                      ? ImVec4(1.0f, 0.72f, 0.28f, 1.0f)
+                                      : ImVec4(0.75f, 0.85f, 0.95f, 1.0f);
+            ImGui::TextColored(ffbCol, Tr(lang, "Sat. FFB Del: %.1f%%", "FFB Front Sat: %.1f%%"),
+                               analysis.frontTireTorqueDropoffPct);
+        }
     }
 
     ImGui::Spacing();
@@ -50,34 +89,43 @@ void InterpretationView::Render(const TelemetryAnalysisResult& analysis,
 
         ImGui::PushID(static_cast<int>(idx));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.11f, 0.13f, 0.17f, 0.95f));
-        ImGui::BeginChild("FindingCard", ImVec2(-1.0f, 118.0f), true);
+        ImGui::BeginChild("FindingCard", ImVec2(-1.0f, 0.0f),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
 
-        const char* catBadge = (f.category == FindingCategory::DriverTechnique) ? "[PILOTO]" : "[CHASIS GR86]";
+        const char* catBadge = (f.category == FindingCategory::DriverTechnique)
+                                   ? Tr(lang, "[PILOTO]", "[DRIVER]")
+                                   : Tr(lang, "[CHASIS GR86]", "[GR86 CHASSIS]");
         ImGui::TextColored(accent, "%s %s", catBadge, f.title.c_str());
 
-        if (f.estimatedTimeLossSec > 0.01f) {
-            ImGui::SameLine();
-            if (f.highTimeImpact) {
-                ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f),
-                                   "(Impacto: +%.2f s [ALTO])", f.estimatedTimeLossSec);
-            } else {
-                ImGui::TextDisabled("(Impacto est.: +%.2f s)", f.estimatedTimeLossSec);
+        // Put Impact badge + Inspect Zone button on a clean metadata row so buttons NEVER clip on narrow panes
+        const bool hasImpact = (f.estimatedTimeLossSec > 0.01f);
+        const bool hasZone = (f.endDistMeters > f.startDistMeters && f.startDistMeters >= 0.0f &&
+                              f.patternId != "CLEAN_EXECUTION" && f.patternId != "MISSING_TRAIL_BRAKE");
+        if (hasImpact || hasZone) {
+            if (hasImpact) {
+                if (f.highTimeImpact) {
+                    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f),
+                                       Tr(lang, "Impacto: +%.2f s [ALTO]", "Time Loss: +%.2f s [HIGH]"),
+                                       f.estimatedTimeLossSec);
+                } else {
+                    ImGui::TextDisabled(Tr(lang, "Impacto est.: +%.2f s", "Est. loss: +%.2f s"),
+                                        f.estimatedTimeLossSec);
+                }
             }
-        }
-
-        if (f.endDistMeters > f.startDistMeters && f.startDistMeters > 0.0f) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Inspeccionar Zona") && onJumpToZone) {
-                const float pad = 120.0f;
-                const float s = (f.startDistMeters > pad) ? (f.startDistMeters - pad) : 0.0f;
-                const float e = f.endDistMeters + pad;
-                const float mid = 0.5f * (f.startDistMeters + f.endDistMeters);
-                onJumpToZone(s, e, mid);
+            if (hasZone) {
+                if (hasImpact) ImGui::SameLine(0.0f, 12.0f);
+                if (ImGui::SmallButton(Tr(lang, "Inspeccionar Zona", "Inspect Zone")) && onJumpToZone) {
+                    const float pad = 90.0f;
+                    const float s = (f.startDistMeters > pad) ? (f.startDistMeters - pad) : 0.0f;
+                    const float e = f.endDistMeters + pad;
+                    const float mid = 0.5f * (f.startDistMeters + f.endDistMeters);
+                    onJumpToZone(s, e, mid);
+                }
             }
         }
 
         ImGui::TextWrapped("%s", f.diagnosis.c_str());
-        ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "Accion:");
+        ImGui::TextColored(ImVec4(0.55f, 0.95f, 0.65f, 1.0f), "%s", Tr(lang, "Accion:", "Action:"));
         ImGui::SameLine();
         ImGui::TextWrapped("%s", f.recommendation.c_str());
 

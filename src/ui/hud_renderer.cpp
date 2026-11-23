@@ -1,4 +1,5 @@
 #include "ui/hud_renderer.hpp"
+#include "core/i18n.hpp"
 
 #include <imgui.h>
 
@@ -8,15 +9,15 @@
 namespace rb::ui {
 namespace {
 
-[[nodiscard]] const char* EventBannerText(CoachingEventCode code) noexcept {
+[[nodiscard]] const char* EventBannerText(CoachingEventCode code, AppLanguage lang) noexcept {
     switch (code) {
-        case CoachingEventCode::BrakeEarly:    return "FRENA MAS TARDE (+6m)";
-        case CoachingEventCode::BrakeLate:     return "FRENA ANTES! (-5m)";
-        case CoachingEventCode::TurnInEarly:   return "ESPERA EL GIRO";
-        case CoachingEventCode::TurnInLate:    return "GIRA ANTES AL VERTICE";
-        case CoachingEventCode::ThrottleEarly: return "ESPERA ACELERADOR";
-        case CoachingEventCode::ThrottleLate:  return "ACELERA ANTES";
-        case CoachingEventCode::AbsAbuse:      return "REGULA ABS (65-80%)";
+        case CoachingEventCode::BrakeEarly:    return Tr(lang, "FRENA MAS TARDE (+6m)", "BRAKE LATER (+6m)");
+        case CoachingEventCode::BrakeLate:     return Tr(lang, "FRENA ANTES! (-5m)", "BRAKE EARLIER! (-5m)");
+        case CoachingEventCode::TurnInEarly:   return Tr(lang, "ESPERA EL GIRO", "WAIT TURN-IN");
+        case CoachingEventCode::TurnInLate:    return Tr(lang, "GIRA ANTES AL VERTICE", "TURN IN EARLIER");
+        case CoachingEventCode::ThrottleEarly: return Tr(lang, "ESPERA ACELERADOR", "WAIT ON THROTTLE");
+        case CoachingEventCode::ThrottleLate:  return Tr(lang, "ACELERA ANTES", "THROTTLE EARLIER");
+        case CoachingEventCode::AbsAbuse:      return Tr(lang, "REGULA ABS (65-80%)", "MODULATE ABS (65-80%)");
         case CoachingEventCode::None:          break;
     }
     return "";
@@ -62,6 +63,7 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
                                      bool editMode,
                                      const char* toggleEditLabel) noexcept {
     HudRenderActions actions{};
+    const AppLanguage lang = GetActiveLanguage();
     ImGuiIO& io = ImGui::GetIO();
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     if (!draw || io.DisplaySize.x <= 1.0f || io.DisplaySize.y <= 1.0f) {
@@ -180,7 +182,8 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
         }
         const uint8_t a8 = static_cast<uint8_t>(alpha * 245.0f);
 
-        const char* msg = showLiveToast ? EventBannerText(lastEvent_) : "ALERTA COACHING (EJEMPLO)";
+        const char* msg = showLiveToast ? EventBannerText(lastEvent_, lang)
+                                        : Tr(lang, "ALERTA COACHING (EJEMPLO)", "COACHING ALERT (PREVIEW)");
         const ImVec2 msgSz = ImGui::CalcTextSize(msg);
         const float boxW = std::max(240.0f, msgSz.x + 32.0f);
 
@@ -260,11 +263,11 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
 
-        DrawEditableHandle(draw, deltaMin, deltaMax, ":: BARRA DELTA (Arrastrar)",
+        DrawEditableHandle(draw, deltaMin, deltaMax, Tr(lang, ":: BARRA DELTA (Arrastrar)", ":: DELTA BAR (Drag)"),
                            hovDelta, activeDrag_ == DragWidget::DeltaBar);
-        DrawEditableHandle(draw, pedalMin, pedalMax, ":: PEDALES & ABS (Arrastrar)",
+        DrawEditableHandle(draw, pedalMin, pedalMax, Tr(lang, ":: PEDALES & ABS (Arrastrar)", ":: PEDALS & ABS (Drag)"),
                            hovPedal, activeDrag_ == DragWidget::Pedals);
-        DrawEditableHandle(draw, toastMin, toastMax, ":: TARJETA COACHING (Arrastrar)",
+        DrawEditableHandle(draw, toastMin, toastMax, Tr(lang, ":: TARJETA COACHING (Arrastrar)", ":: COACHING TOAST (Drag)"),
                            hovToast, activeDrag_ == DragWidget::CoachingToast);
         DrawEditableHandle(draw, pttMin, pttMax, ":: PTT",
                            hovPtt, activeDrag_ == DragWidget::PttIndicator);
@@ -277,14 +280,18 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
         ImGui::Begin("##HudEditToolbar", nullptr,
                      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
         if (hasEditKey) {
-            ImGui::TextColored(ImVec4(0.30f, 0.88f, 1.0f, 1.0f), "MODO EDICION HUD (%s)", toggleEditLabel);
+            ImGui::TextColored(ImVec4(0.30f, 0.88f, 1.0f, 1.0f),
+                               Tr(lang, "MODO EDICION HUD (%s)", "HUD EDIT MODE (%s)"), toggleEditLabel);
         } else {
-            ImGui::TextColored(ImVec4(0.30f, 0.88f, 1.0f, 1.0f), "MODO EDICION HUD");
+            ImGui::TextColored(ImVec4(0.30f, 0.88f, 1.0f, 1.0f), "%s",
+                               Tr(lang, "MODO EDICION HUD", "HUD EDIT MODE"));
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("| Arrastra cualquier recuadro para posicionarlo");
+        ImGui::TextDisabled("%s", Tr(lang,
+                                     "| Arrastra cualquier recuadro para posicionarlo",
+                                     "| Drag any box to reposition"));
         ImGui::SameLine();
-        if (ImGui::Button("Restaurar Posiciones")) {
+        if (ImGui::Button(Tr(lang, "Restaurar Posiciones", "Reset Positions"))) {
             layout.ResetDefaults();
             actions.layoutChanged = true;
             actions.requestResetDefaults = true;
@@ -292,9 +299,11 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
         ImGui::SameLine();
         char lockBtnBuf[96];
         if (hasEditKey) {
-            std::snprintf(lockBtnBuf, sizeof(lockBtnBuf), "Guardar y Bloquear (%s)", toggleEditLabel);
+            std::snprintf(lockBtnBuf, sizeof(lockBtnBuf),
+                          Tr(lang, "Guardar y Bloquear (%s)", "Save & Lock (%s)"), toggleEditLabel);
         } else {
-            std::snprintf(lockBtnBuf, sizeof(lockBtnBuf), "Guardar y Bloquear");
+            std::snprintf(lockBtnBuf, sizeof(lockBtnBuf), "%s",
+                          Tr(lang, "Guardar y Bloquear", "Save & Lock"));
         }
         if (ImGui::Button(lockBtnBuf)) {
             actions.requestExitEditMode = true;

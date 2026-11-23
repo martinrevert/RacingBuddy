@@ -78,7 +78,17 @@ private:
         std::array<CachedVar, 4> shockVel;
         std::array<CachedVar, 4> tirePress;
         std::array<std::array<CachedVar, 3>, 4> tireTemp;
+        std::array<std::array<CachedVar, 3>, 4> tireSurfaceTemp;
         std::array<std::array<CachedVar, 3>, 4> tireWear;
+        std::array<CachedVar, 4> wheelSpeed;
+        std::array<CachedVar, 4> rideHeight;
+        CachedVar splitterRideHeight;
+        CachedVar brakeAbsCutPct;
+        std::array<CachedVar, 4> brakeLinePress;
+        CachedVar steeringWheelTorque;
+        CachedVar dcAbs;
+        CachedVar dcTc;
+        bool fuelUseIsKgPerHour = true;
     };
 
     void CacheOffsets(const irsdk::Header* header);

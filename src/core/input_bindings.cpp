@@ -142,13 +142,15 @@ std::string FormatVirtualKeyName(int vk) {
     return "VK_" + std::to_string(vk);
 }
 
-std::string FormatBindingLabel(const InputBinding& binding) {
+std::string FormatBindingLabel(const InputBinding& binding, AppLanguage lang) {
     if (binding.kind == InputDeviceKind::Unbound) {
-        return "Sin asignar";
+        return Tr(lang, "Sin asignar", "Unbound");
     }
     if (binding.kind == InputDeviceKind::GamepadJoystick) {
-        const std::string dev = binding.deviceName.empty() ? "Volante/Joystick" : binding.deviceName;
-        return dev + " [Boton " + std::to_string(binding.buttonIndex + 1) + "]";
+        const std::string dev = binding.deviceName.empty()
+                                    ? std::string(Tr(lang, "Volante/Joystick", "Wheel/Joystick"))
+                                    : binding.deviceName;
+        return dev + (IsEnglish(lang) ? " [Button " : " [Boton ") + std::to_string(binding.buttonIndex + 1) + "]";
     }
 
     std::string out;
@@ -185,13 +187,18 @@ Result<AppSettings> LoadAppSettingsFile(const std::filesystem::path& filePath) {
         cfg.toggleHudEditBinding = ParseBindingObject(root, "toggle_hud_edit", cfg.toggleHudEditBinding);
         cfg.pushToTalkBinding = ParseBindingObject(root, "push_to_talk", cfg.pushToTalkBinding);
         cfg.startInHudMode = ReadBoolOr(root, "start_in_hud_mode", cfg.startInHudMode);
+        cfg.language = ParseAppLanguage(ReadStrOr(root, "language", FormatAppLanguageCode(cfg.language)), cfg.language);
         cfg.unitSystem = ParseUnitSystem(ReadStrOr(root, "unit_system", FormatUnitSystemName(cfg.unitSystem)), cfg.unitSystem);
         cfg.logLevel = ParseLogLevel(ReadStrOr(root, "log_level", FormatLogLevelName(cfg.logLevel)), cfg.logLevel);
         cfg.audioDuckingEnabled = ReadBoolOr(root, "audio_ducking_enabled", cfg.audioDuckingEnabled);
         cfg.audioDuckingAttenuation = std::clamp(ReadFloatOr(root, "audio_ducking_attenuation", cfg.audioDuckingAttenuation), 0.1f, 1.0f);
         cfg.preferPiperTts = ReadBoolOr(root, "prefer_piper_tts", cfg.preferPiperTts);
         cfg.preferWhisperStt = ReadBoolOr(root, "prefer_whisper_stt", cfg.preferWhisperStt);
-        cfg.aiProviderIndex = std::clamp(ReadIntOr(root, "ai_provider_index", cfg.aiProviderIndex), 0, 1);
+        cfg.pttAudioDeviceId = ReadStrOr(root, "ptt_audio_device_id", "");
+        cfg.pttAudioDeviceName = ReadStrOr(root, "ptt_audio_device_name", "");
+        cfg.ttsAudioOutputDeviceId = ReadStrOr(root, "tts_audio_output_device_id", "");
+        cfg.ttsAudioOutputDeviceName = ReadStrOr(root, "tts_audio_output_device_name", "");
+        cfg.aiProviderIndex = std::clamp(ReadIntOr(root, "ai_provider_index", cfg.aiProviderIndex), 0, 4);
         cfg.ollamaModel = ReadStrOr(root, "ollama_model", cfg.ollamaModel);
         if (cfg.ollamaModel.empty()) cfg.ollamaModel = "qwen2.5:7b";
         cfg.ollamaEndpoint = ReadStrOr(root, "ollama_endpoint", cfg.ollamaEndpoint);
@@ -199,10 +206,20 @@ Result<AppSettings> LoadAppSettingsFile(const std::filesystem::path& filePath) {
         cfg.ollamaTimeoutSec = std::clamp(ReadIntOr(root, "ollama_timeout_sec", cfg.ollamaTimeoutSec), 10, 120);
         cfg.geminiApiKey = ReadStrOr(root, "gemini_api_key", "");
         cfg.geminiModel = ReadStrOr(root, "gemini_model", cfg.geminiModel);
-        if (cfg.geminiModel.empty()) {
-            cfg.geminiModel = "gemini-3.5-flash-lite";
-        }
+        if (cfg.geminiModel.empty()) cfg.geminiModel = "gemini-3.5-flash-lite";
         cfg.geminiTimeoutSec = std::clamp(ReadIntOr(root, "gemini_timeout_sec", cfg.geminiTimeoutSec), 10, 120);
+        cfg.claudeApiKey = ReadStrOr(root, "claude_api_key", "");
+        cfg.claudeModel = ReadStrOr(root, "claude_model", cfg.claudeModel);
+        if (cfg.claudeModel.empty()) cfg.claudeModel = "claude-sonnet-4-20250514";
+        cfg.claudeTimeoutSec = std::clamp(ReadIntOr(root, "claude_timeout_sec", cfg.claudeTimeoutSec), 10, 120);
+        cfg.openaiApiKey = ReadStrOr(root, "openai_api_key", "");
+        cfg.openaiModel = ReadStrOr(root, "openai_model", cfg.openaiModel);
+        if (cfg.openaiModel.empty()) cfg.openaiModel = "gpt-4o-mini";
+        cfg.openaiTimeoutSec = std::clamp(ReadIntOr(root, "openai_timeout_sec", cfg.openaiTimeoutSec), 10, 120);
+        cfg.openrouterApiKey = ReadStrOr(root, "openrouter_api_key", "");
+        cfg.openrouterModel = ReadStrOr(root, "openrouter_model", cfg.openrouterModel);
+        if (cfg.openrouterModel.empty()) cfg.openrouterModel = "anthropic/claude-sonnet-4";
+        cfg.openrouterTimeoutSec = std::clamp(ReadIntOr(root, "openrouter_timeout_sec", cfg.openrouterTimeoutSec), 10, 120);
         return cfg;
     } catch (...) {
         return ErrorCode::ParseError;
@@ -223,19 +240,33 @@ Result<void> SaveAppSettingsFile(const std::filesystem::path& filePath,
        << "  \"toggle_hud_edit\": " << SerializeBindingJson(settings.toggleHudEditBinding) << ",\n"
        << "  \"push_to_talk\": " << SerializeBindingJson(settings.pushToTalkBinding) << ",\n"
        << "  \"start_in_hud_mode\": " << (settings.startInHudMode ? "true" : "false") << ",\n"
+       << "  \"language\": \"" << FormatAppLanguageCode(settings.language) << "\",\n"
        << "  \"unit_system\": \"" << FormatUnitSystemName(settings.unitSystem) << "\",\n"
        << "  \"log_level\": \"" << FormatLogLevelName(settings.logLevel) << "\",\n"
        << "  \"audio_ducking_enabled\": " << (settings.audioDuckingEnabled ? "true" : "false") << ",\n"
        << "  \"audio_ducking_attenuation\": " << std::clamp(settings.audioDuckingAttenuation, 0.1f, 1.0f) << ",\n"
        << "  \"prefer_piper_tts\": " << (settings.preferPiperTts ? "true" : "false") << ",\n"
        << "  \"prefer_whisper_stt\": " << (settings.preferWhisperStt ? "true" : "false") << ",\n"
-       << "  \"ai_provider_index\": " << std::clamp(settings.aiProviderIndex, 0, 1) << ",\n"
+       << "  \"ptt_audio_device_id\": \"" << JsonEscape(settings.pttAudioDeviceId) << "\",\n"
+       << "  \"ptt_audio_device_name\": \"" << JsonEscape(settings.pttAudioDeviceName) << "\",\n"
+       << "  \"tts_audio_output_device_id\": \"" << JsonEscape(settings.ttsAudioOutputDeviceId) << "\",\n"
+       << "  \"tts_audio_output_device_name\": \"" << JsonEscape(settings.ttsAudioOutputDeviceName) << "\",\n"
+       << "  \"ai_provider_index\": " << std::clamp(settings.aiProviderIndex, 0, 4) << ",\n"
        << "  \"ollama_model\": \"" << JsonEscape(settings.ollamaModel.empty() ? std::string("qwen2.5:7b") : settings.ollamaModel) << "\",\n"
        << "  \"ollama_endpoint\": \"" << JsonEscape(settings.ollamaEndpoint.empty() ? std::string("http://127.0.0.1:11434/api/chat") : settings.ollamaEndpoint) << "\",\n"
        << "  \"ollama_timeout_sec\": " << std::clamp(settings.ollamaTimeoutSec, 10, 120) << ",\n"
        << "  \"gemini_api_key\": \"" << JsonEscape(settings.geminiApiKey) << "\",\n"
        << "  \"gemini_model\": \"" << JsonEscape(settings.geminiModel.empty() ? std::string("gemini-3.5-flash-lite") : settings.geminiModel) << "\",\n"
-       << "  \"gemini_timeout_sec\": " << std::clamp(settings.geminiTimeoutSec, 10, 120) << "\n"
+       << "  \"gemini_timeout_sec\": " << std::clamp(settings.geminiTimeoutSec, 10, 120) << ",\n"
+       << "  \"claude_api_key\": \"" << JsonEscape(settings.claudeApiKey) << "\",\n"
+       << "  \"claude_model\": \"" << JsonEscape(settings.claudeModel.empty() ? std::string("claude-sonnet-4-20250514") : settings.claudeModel) << "\",\n"
+       << "  \"claude_timeout_sec\": " << std::clamp(settings.claudeTimeoutSec, 10, 120) << ",\n"
+       << "  \"openai_api_key\": \"" << JsonEscape(settings.openaiApiKey) << "\",\n"
+       << "  \"openai_model\": \"" << JsonEscape(settings.openaiModel.empty() ? std::string("gpt-4o-mini") : settings.openaiModel) << "\",\n"
+       << "  \"openai_timeout_sec\": " << std::clamp(settings.openaiTimeoutSec, 10, 120) << ",\n"
+       << "  \"openrouter_api_key\": \"" << JsonEscape(settings.openrouterApiKey) << "\",\n"
+       << "  \"openrouter_model\": \"" << JsonEscape(settings.openrouterModel.empty() ? std::string("anthropic/claude-sonnet-4") : settings.openrouterModel) << "\",\n"
+       << "  \"openrouter_timeout_sec\": " << std::clamp(settings.openrouterTimeoutSec, 10, 120) << "\n"
        << "}\n";
 
     std::ofstream out(filePath, std::ios::binary | std::ios::trunc);

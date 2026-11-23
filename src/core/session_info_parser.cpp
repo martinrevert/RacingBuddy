@@ -110,6 +110,32 @@ namespace {
     return val;
 }
 
+[[nodiscard]] float ParseBumpRubberMm(std::string_view text, float fallback = 20.0f) noexcept {
+    const float val = ParseLeadingFloat(text, fallback);
+    const std::string lower = ToLowerAscii(text);
+    if (lower.find("in") != std::string::npos || lower.find('"') != std::string::npos) {
+        return val * 25.4f;
+    }
+    if (lower.find("mm") != std::string::npos) {
+        return val;
+    }
+    // iRacing GR86 YAML exports BumpRubberLength in bare meters (e.g., "0.020", "0.025", "0.030")
+    if (val > 0.0f && val < 0.20f) {
+        return val * 1000.0f;
+    }
+    return val;
+}
+
+[[nodiscard]] int8_t ParseClicks(std::string_view text, int8_t fallback = 0) noexcept {
+    const float val = ParseLeadingFloat(text, static_cast<float>(fallback));
+    return static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(val)), -30, 30));
+}
+
+[[nodiscard]] uint8_t ParseDialSetting(std::string_view text, uint8_t fallback, int minVal, int maxVal) noexcept {
+    const float val = ParseLeadingFloat(text, static_cast<float>(fallback));
+    return static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(val)), minVal, maxVal));
+}
+
 [[nodiscard]] float ParseSpringRateNmm(std::string_view text, float fallback = 50.0f) noexcept {
     const float val = ParseLeadingFloat(text, fallback);
     const std::string lower = ToLowerAscii(text);
@@ -176,18 +202,31 @@ void ParseTireCornerNode(const YAML::Node& cornerNode,
     if (!cornerNode || !cornerNode.IsMap() || cornerIdx >= 4) return;
     if (cornerNode["StartingPressure"]) {
         setup.startingColdPsi[cornerIdx] = ParsePressurePsi(cornerNode["StartingPressure"].as<std::string>(), 25.0f);
+    } else if (cornerNode["ColdPressure"]) {
+        setup.startingColdPsi[cornerIdx] = ParsePressurePsi(cornerNode["ColdPressure"].as<std::string>(), 25.0f);
     }
     if (cornerNode["LastHotPressure"]) {
         setup.lastHotPsi[cornerIdx] = ParsePressurePsi(cornerNode["LastHotPressure"].as<std::string>(), 30.0f);
+    } else if (cornerNode["HotPressure"]) {
+        setup.lastHotPsi[cornerIdx] = ParsePressurePsi(cornerNode["HotPressure"].as<std::string>(), 30.0f);
     }
+    bool isImoOrder = (cornerIdx == 1 || cornerIdx == 3);
     if (cornerNode["LastTempsOMI"]) {
         setup.lastTempsOmiC[cornerIdx] = ParseTripleTempsC(cornerNode["LastTempsOMI"]);
+        isImoOrder = false;
     } else if (cornerNode["LastTempsIMO"]) {
         auto imo = ParseTripleTempsC(cornerNode["LastTempsIMO"]);
         setup.lastTempsOmiC[cornerIdx] = {imo[2], imo[1], imo[0]};
+        isImoOrder = true;
     }
     if (cornerNode["TreadRemaining"]) {
-        setup.treadRemainingPct[cornerIdx] = ParseTripleTreadPct(cornerNode["TreadRemaining"]);
+        auto tread = ParseTripleTreadPct(cornerNode["TreadRemaining"]);
+        // On right-side corners iRacing YAML reports TreadRemaining in I-M-O order matching LastTempsIMO
+        if (isImoOrder) {
+            setup.treadRemainingPct[cornerIdx] = {tread[2], tread[1], tread[0]};
+        } else {
+            setup.treadRemainingPct[cornerIdx] = tread;
+        }
     }
 }
 
@@ -255,6 +294,12 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
         }
 
         if (const YAML::Node driverInfo = root["DriverInfo"]; driverInfo && driverInfo.IsMap()) {
+            if (driverInfo["DriverCarFuelKgPerLtr"]) {
+                const float rho = ParseLeadingFloat(driverInfo["DriverCarFuelKgPerLtr"].as<std::string>("0.750"), gr86::kFuelDensityKgPerLtr);
+                if (rho > 0.4f && rho < 1.5f) {
+                    meta.fuelKgPerLtr = rho;
+                }
+            }
             const int playerIdx = driverInfo["DriverCarIdx"] ? driverInfo["DriverCarIdx"].as<int>(0) : 0;
             if (const YAML::Node drivers = driverInfo["Drivers"]; drivers && drivers.IsSequence()) {
                 for (const auto& drv : drivers) {
@@ -288,12 +333,12 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
             if (const YAML::Node chassis = carSetup["Chassis"]; chassis && chassis.IsMap()) {
                 if (const YAML::Node front = chassis["Front"]; front && front.IsMap()) {
                     if (front["ArbSize"]) meta.setup.frontArbSize = ParseFrontArbSize(front["ArbSize"].as<std::string>());
-                    if (front["ArbSetting"]) meta.setup.frontArbSetting = static_cast<uint8_t>(std::clamp(front["ArbSetting"].as<int>(2), 1, 3));
-                    if (front["BumpRubberLength"]) meta.setup.frontBumpRubberLengthMm = ParseDistanceMm(front["BumpRubberLength"].as<std::string>(), 20.0f);
-                    if (front["BumpRubberGap"]) meta.setup.frontBumpRubberLengthMm = ParseDistanceMm(front["BumpRubberGap"].as<std::string>(), 20.0f);
-                    if (front["SpringRate"]) meta.setup.frontSpringRateNmm = ParseSpringRateNmm(front["SpringRate"].as<std::string>(), 52.5f);
-                    if (front["BumpStiffness"]) meta.setup.frontBumpClicks = static_cast<int8_t>(front["BumpStiffness"].as<int>(0));
-                    if (front["ReboundStiffness"]) meta.setup.frontReboundClicks = static_cast<int8_t>(front["ReboundStiffness"].as<int>(0));
+                    if (front["ArbSetting"]) meta.setup.frontArbSetting = ParseDialSetting(front["ArbSetting"].as<std::string>(), 2, 1, 3);
+                    if (front["BumpRubberLength"]) meta.setup.frontBumpRubberLengthMm = ParseBumpRubberMm(front["BumpRubberLength"].as<std::string>(), 20.0f);
+                    if (front["BumpRubberGap"]) meta.setup.frontBumpRubberLengthMm = ParseBumpRubberMm(front["BumpRubberGap"].as<std::string>(), 20.0f);
+                    if (front["SpringRate"]) meta.setup.frontSpringRateNmm = ParseSpringRateNmm(front["SpringRate"].as<std::string>(), 61.0f);
+                    if (front["BumpStiffness"]) meta.setup.frontBumpClicks = ParseClicks(front["BumpStiffness"].as<std::string>(), meta.setup.frontBumpClicks);
+                    if (front["ReboundStiffness"]) meta.setup.frontReboundClicks = ParseClicks(front["ReboundStiffness"].as<std::string>(), meta.setup.frontReboundClicks);
                     if (front["ToeIn"]) meta.setup.frontToeInMm = ParseDistanceMm(front["ToeIn"].as<std::string>(), -1.0f);
                     if (front["CrossWeight"]) meta.setup.crossWeightPct = ParseLeadingFloat(front["CrossWeight"].as<std::string>(), 50.0f);
                     if (front["NoseWeight"]) meta.setup.noseWeightPct = ParseLeadingFloat(front["NoseWeight"].as<std::string>(), 53.5f);
@@ -301,14 +346,22 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
 
                 if (const YAML::Node rear = chassis["Rear"]; rear && rear.IsMap()) {
                     if (rear["ArbSize"]) meta.setup.rearArbSize = ParseRearArbSize(rear["ArbSize"].as<std::string>());
-                    if (rear["ArbSetting"]) meta.setup.rearArbSetting = static_cast<uint8_t>(std::clamp(rear["ArbSetting"].as<int>(1), 1, 2));
-                    if (rear["SpringRate"]) meta.setup.rearSpringRateNmm = ParseSpringRateNmm(rear["SpringRate"].as<std::string>(), 43.8f);
-                    if (rear["BumpStiffness"]) meta.setup.rearBumpClicks = static_cast<int8_t>(rear["BumpStiffness"].as<int>(0));
-                    if (rear["ReboundStiffness"]) meta.setup.rearReboundClicks = static_cast<int8_t>(rear["ReboundStiffness"].as<int>(0));
+                    if (rear["ArbSetting"]) meta.setup.rearArbSetting = ParseDialSetting(rear["ArbSetting"].as<std::string>(), 1, 1, 2);
+                    if (rear["SpringRate"]) meta.setup.rearSpringRateNmm = ParseSpringRateNmm(rear["SpringRate"].as<std::string>(), 61.0f);
+                    if (rear["BumpStiffness"]) meta.setup.rearBumpClicks = ParseClicks(rear["BumpStiffness"].as<std::string>(), meta.setup.rearBumpClicks);
+                    if (rear["ReboundStiffness"]) meta.setup.rearReboundClicks = ParseClicks(rear["ReboundStiffness"].as<std::string>(), meta.setup.rearReboundClicks);
                     if (rear["ToeIn"]) meta.setup.rearToeInMm = std::max(0.0f, ParseDistanceMm(rear["ToeIn"].as<std::string>(), 2.0f));
+                    if (rear["WingSetting"]) meta.setup.rearWingAngle = ParseRearWingAngle(rear["WingSetting"].as<std::string>());
                     if (rear["RearWingSetting"]) meta.setup.rearWingAngle = ParseRearWingAngle(rear["RearWingSetting"].as<std::string>());
                     if (rear["RearWingAngle"]) meta.setup.rearWingAngle = ParseRearWingAngle(rear["RearWingAngle"].as<std::string>());
                     if (rear["FuelLevel"]) meta.setup.fuelLevelLiters = ParseFuelLiters(rear["FuelLevel"].as<std::string>(), 25.0f);
+                }
+
+                // In real iRacing GR86 YAML, InCarDials is nested under CarSetup -> Chassis -> InCarDials
+                if (const YAML::Node chassisDials = chassis["InCarDials"]; chassisDials && chassisDials.IsMap()) {
+                    if (chassisDials["BrakePads"]) meta.setup.brakePads = ParseBrakePadCompound(chassisDials["BrakePads"].as<std::string>());
+                    if (chassisDials["AbsSetting"]) meta.setup.absSetting = ParseDialSetting(chassisDials["AbsSetting"].as<std::string>(), 2, 0, 3);
+                    if (chassisDials["TcSetting"]) meta.setup.tcSetting = ParseDialSetting(chassisDials["TcSetting"].as<std::string>(), 1, 0, 3);
                 }
 
                 auto parseWeightLbs = [](std::string_view text, float fallback) noexcept {
@@ -331,14 +384,14 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                         meta.setup.cornerSpringPerchOffsetMm[0] = mm;
                     }
                     if (lf["SpringRate"]) meta.setup.frontSpringRateNmm = ParseSpringRateNmm(lf["SpringRate"].as<std::string>(), meta.setup.frontSpringRateNmm);
-                    if (lf["BumpRubberLength"]) meta.setup.frontBumpRubberLengthMm = ParseDistanceMm(lf["BumpRubberLength"].as<std::string>(), 20.0f);
-                    if (lf["BumpRubberGap"]) meta.setup.frontBumpRubberLengthMm = ParseDistanceMm(lf["BumpRubberGap"].as<std::string>(), meta.setup.frontBumpRubberLengthMm);
-                    if (lf["BumpStiffness"]) meta.setup.frontBumpClicks = static_cast<int8_t>(lf["BumpStiffness"].as<int>(meta.setup.frontBumpClicks));
-                    if (lf["LsCompDamping"]) meta.setup.frontBumpClicks = static_cast<int8_t>(lf["LsCompDamping"].as<int>(meta.setup.frontBumpClicks));
-                    if (lf["BumpDamping"]) meta.setup.frontBumpClicks = static_cast<int8_t>(lf["BumpDamping"].as<int>(meta.setup.frontBumpClicks));
-                    if (lf["ReboundStiffness"]) meta.setup.frontReboundClicks = static_cast<int8_t>(lf["ReboundStiffness"].as<int>(meta.setup.frontReboundClicks));
-                    if (lf["LsRebDamping"]) meta.setup.frontReboundClicks = static_cast<int8_t>(lf["LsRebDamping"].as<int>(meta.setup.frontReboundClicks));
-                    if (lf["ReboundDamping"]) meta.setup.frontReboundClicks = static_cast<int8_t>(lf["ReboundDamping"].as<int>(meta.setup.frontReboundClicks));
+                    if (lf["BumpRubberLength"]) meta.setup.frontBumpRubberLengthMm = ParseBumpRubberMm(lf["BumpRubberLength"].as<std::string>(), 20.0f);
+                    if (lf["BumpRubberGap"]) meta.setup.frontBumpRubberLengthMm = ParseBumpRubberMm(lf["BumpRubberGap"].as<std::string>(), meta.setup.frontBumpRubberLengthMm);
+                    if (lf["BumpStiffness"]) meta.setup.frontBumpClicks = ParseClicks(lf["BumpStiffness"].as<std::string>(), meta.setup.frontBumpClicks);
+                    if (lf["LsCompDamping"]) meta.setup.frontBumpClicks = ParseClicks(lf["LsCompDamping"].as<std::string>(), meta.setup.frontBumpClicks);
+                    if (lf["BumpDamping"]) meta.setup.frontBumpClicks = ParseClicks(lf["BumpDamping"].as<std::string>(), meta.setup.frontBumpClicks);
+                    if (lf["ReboundStiffness"]) meta.setup.frontReboundClicks = ParseClicks(lf["ReboundStiffness"].as<std::string>(), meta.setup.frontReboundClicks);
+                    if (lf["LsRebDamping"]) meta.setup.frontReboundClicks = ParseClicks(lf["LsRebDamping"].as<std::string>(), meta.setup.frontReboundClicks);
+                    if (lf["ReboundDamping"]) meta.setup.frontReboundClicks = ParseClicks(lf["ReboundDamping"].as<std::string>(), meta.setup.frontReboundClicks);
                 }
                 if (const YAML::Node rf = chassis["RightFront"]; rf && rf.IsMap()) {
                     ParseTireCornerNode(rf, 1, meta.setup);
@@ -358,12 +411,12 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                         meta.setup.cornerSpringPerchOffsetMm[2] = mm;
                     }
                     if (lr["SpringRate"]) meta.setup.rearSpringRateNmm = ParseSpringRateNmm(lr["SpringRate"].as<std::string>(), meta.setup.rearSpringRateNmm);
-                    if (lr["BumpStiffness"]) meta.setup.rearBumpClicks = static_cast<int8_t>(lr["BumpStiffness"].as<int>(meta.setup.rearBumpClicks));
-                    if (lr["LsCompDamping"]) meta.setup.rearBumpClicks = static_cast<int8_t>(lr["LsCompDamping"].as<int>(meta.setup.rearBumpClicks));
-                    if (lr["BumpDamping"]) meta.setup.rearBumpClicks = static_cast<int8_t>(lr["BumpDamping"].as<int>(meta.setup.rearBumpClicks));
-                    if (lr["ReboundStiffness"]) meta.setup.rearReboundClicks = static_cast<int8_t>(lr["ReboundStiffness"].as<int>(meta.setup.rearReboundClicks));
-                    if (lr["LsRebDamping"]) meta.setup.rearReboundClicks = static_cast<int8_t>(lr["LsRebDamping"].as<int>(meta.setup.rearReboundClicks));
-                    if (lr["ReboundDamping"]) meta.setup.rearReboundClicks = static_cast<int8_t>(lr["ReboundDamping"].as<int>(meta.setup.rearReboundClicks));
+                    if (lr["BumpStiffness"]) meta.setup.rearBumpClicks = ParseClicks(lr["BumpStiffness"].as<std::string>(), meta.setup.rearBumpClicks);
+                    if (lr["LsCompDamping"]) meta.setup.rearBumpClicks = ParseClicks(lr["LsCompDamping"].as<std::string>(), meta.setup.rearBumpClicks);
+                    if (lr["BumpDamping"]) meta.setup.rearBumpClicks = ParseClicks(lr["BumpDamping"].as<std::string>(), meta.setup.rearBumpClicks);
+                    if (lr["ReboundStiffness"]) meta.setup.rearReboundClicks = ParseClicks(lr["ReboundStiffness"].as<std::string>(), meta.setup.rearReboundClicks);
+                    if (lr["LsRebDamping"]) meta.setup.rearReboundClicks = ParseClicks(lr["LsRebDamping"].as<std::string>(), meta.setup.rearReboundClicks);
+                    if (lr["ReboundDamping"]) meta.setup.rearReboundClicks = ParseClicks(lr["ReboundDamping"].as<std::string>(), meta.setup.rearReboundClicks);
                 }
                 if (const YAML::Node rr = chassis["RightRear"]; rr && rr.IsMap()) {
                     ParseTireCornerNode(rr, 3, meta.setup);
@@ -375,8 +428,8 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
 
             if (const YAML::Node dials = carSetup["InCarDials"] ? carSetup["InCarDials"] : carSetup["Brakes"]; dials && dials.IsMap()) {
                 if (dials["BrakePads"]) meta.setup.brakePads = ParseBrakePadCompound(dials["BrakePads"].as<std::string>());
-                if (dials["AbsSetting"]) meta.setup.absSetting = static_cast<uint8_t>(std::clamp(dials["AbsSetting"].as<int>(2), 0, 3));
-                if (dials["TcSetting"]) meta.setup.tcSetting = static_cast<uint8_t>(std::clamp(dials["TcSetting"].as<int>(1), 0, 3));
+                if (dials["AbsSetting"]) meta.setup.absSetting = ParseDialSetting(dials["AbsSetting"].as<std::string>(), 2, 0, 3);
+                if (dials["TcSetting"]) meta.setup.tcSetting = ParseDialSetting(dials["TcSetting"].as<std::string>(), 1, 0, 3);
             }
 
             if (const YAML::Node aero = carSetup["TiresAero"]; aero && aero.IsMap()) {
@@ -436,9 +489,8 @@ std::string SerializeGr86SetupYaml(const gr86::GarageSetup& setup) {
     out << YAML::Key << "BumpStiffness" << YAML::Value << static_cast<int>(setup.rearBumpClicks);
     out << YAML::Key << "ReboundStiffness" << YAML::Value << static_cast<int>(setup.rearReboundClicks);
     out << YAML::Key << "SpringPerchOffsetMm" << YAML::Value << setup.rearSpringPerchOffsetMm;
-    out << YAML::Key << "CamberDeg" << YAML::Value << setup.rearCamberDeg;
     out << YAML::Key << "ToeInMm" << YAML::Value << std::max(0.0f, setup.rearToeInMm);
-    out << YAML::Key << "RearWingAngle" << YAML::Value << static_cast<int>(setup.rearWingAngle);
+    out << YAML::Key << "WingSetting" << YAML::Value << static_cast<int>(setup.rearWingAngle);
     out << YAML::Key << "FuelLevelL" << YAML::Value << setup.fuelLevelLiters;
     out << YAML::EndMap;
 

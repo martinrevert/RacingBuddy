@@ -68,6 +68,47 @@ void AssignIfMatch(std::string_view name,
     else if (name == "RRtempCL") table.tireTemp[3][2] = field;
     else if (name == "RRtempCM") table.tireTemp[3][1] = field;
     else if (name == "RRtempCR") table.tireTemp[3][0] = field;
+    else if (name == "LFtempL") table.tireSurfaceTemp[0][0] = field;
+    else if (name == "LFtempM") table.tireSurfaceTemp[0][1] = field;
+    else if (name == "LFtempR") table.tireSurfaceTemp[0][2] = field;
+    else if (name == "RFtempL") table.tireSurfaceTemp[1][2] = field;
+    else if (name == "RFtempM") table.tireSurfaceTemp[1][1] = field;
+    else if (name == "RFtempR") table.tireSurfaceTemp[1][0] = field;
+    else if (name == "LRtempL") table.tireSurfaceTemp[2][0] = field;
+    else if (name == "LRtempM") table.tireSurfaceTemp[2][1] = field;
+    else if (name == "LRtempR") table.tireSurfaceTemp[2][2] = field;
+    else if (name == "RRtempL") table.tireSurfaceTemp[3][2] = field;
+    else if (name == "RRtempM") table.tireSurfaceTemp[3][1] = field;
+    else if (name == "RRtempR") table.tireSurfaceTemp[3][0] = field;
+    else if (name == "LFspeed") table.wheelSpeed[0] = field;
+    else if (name == "RFspeed") table.wheelSpeed[1] = field;
+    else if (name == "LRspeed") table.wheelSpeed[2] = field;
+    else if (name == "RRspeed") table.wheelSpeed[3] = field;
+    else if (name == "LFwearL") table.tireWear[0][0] = field;
+    else if (name == "LFwearM") table.tireWear[0][1] = field;
+    else if (name == "LFwearR") table.tireWear[0][2] = field;
+    else if (name == "RFwearL") table.tireWear[1][2] = field;
+    else if (name == "RFwearM") table.tireWear[1][1] = field;
+    else if (name == "RFwearR") table.tireWear[1][0] = field;
+    else if (name == "LRwearL") table.tireWear[2][0] = field;
+    else if (name == "LRwearM") table.tireWear[2][1] = field;
+    else if (name == "LRwearR") table.tireWear[2][2] = field;
+    else if (name == "RRwearL") table.tireWear[3][2] = field;
+    else if (name == "RRwearM") table.tireWear[3][1] = field;
+    else if (name == "RRwearR") table.tireWear[3][0] = field;
+    else if (name == "LFrideHeight") table.rideHeight[0] = field;
+    else if (name == "RFrideHeight") table.rideHeight[1] = field;
+    else if (name == "LRrideHeight") table.rideHeight[2] = field;
+    else if (name == "RRrideHeight") table.rideHeight[3] = field;
+    else if (name == "CFSRrideHeight") table.splitterRideHeight = field;
+    else if (name == "BrakeABScutPct") table.brakeAbsCutPct = field;
+    else if (name == "LFbrakeLinePress") table.brakeLinePress[0] = field;
+    else if (name == "RFbrakeLinePress") table.brakeLinePress[1] = field;
+    else if (name == "LRbrakeLinePress") table.brakeLinePress[2] = field;
+    else if (name == "RRbrakeLinePress") table.brakeLinePress[3] = field;
+    else if (name == "SteeringWheelTorque") table.steeringWheelTorque = field;
+    else if (name == "dcABS") table.dcAbs = field;
+    else if (name == "dcTractionControl") table.dcTc = field;
 }
 
 template <typename CachedVarT>
@@ -219,7 +260,13 @@ void LiveIrSdkSource::CacheOffsets(const irsdk::Header* header) {
     for (int32_t i = 0; i < header->numVars; ++i) {
         const auto& v = vars[i];
         const std::size_t len = strnlen(v.name, irsdk::kMaxString);
-        AssignIfMatch(std::string_view(v.name, len), v.offset, static_cast<irsdk::VarType>(v.type), offsets_);
+        const std::string_view vName(v.name, len);
+        AssignIfMatch(vName, v.offset, static_cast<irsdk::VarType>(v.type), offsets_);
+        if (vName == "FuelUsePerHour") {
+            const std::size_t ulen = strnlen(v.unit, irsdk::kMaxString);
+            const std::string_view unit(v.unit, ulen);
+            offsets_.fuelUseIsKgPerHour = (unit.find("kg") != std::string_view::npos || unit.find("KG") != std::string_view::npos);
+        }
     }
 
     lastVarHeaderOffset_ = header->varHeaderOffset;
@@ -290,14 +337,51 @@ void LiveIrSdkSource::DecodeFrame(int32_t tick, int32_t bufLen, TelemetrySample&
     out.trackTempC = ReadScalarFloat(f, bufLen, offsets_.trackTemp, 25.0f);
     out.airTempC = ReadScalarFloat(f, bufLen, offsets_.airTemp, 20.0f);
     out.fuelLevelLiters = ReadScalarFloat(f, bufLen, offsets_.fuelLevel, 25.0f);
-    out.fuelUsePerHourL = ReadScalarFloat(f, bufLen, offsets_.fuelUsePerHour, 0.0f);
+    const float rawFuelUse = ReadScalarFloat(f, bufLen, offsets_.fuelUsePerHour, 0.0f);
+    const float fuelDensity = (metadata_.fuelKgPerLtr > 0.4f && metadata_.fuelKgPerLtr < 1.5f)
+                                  ? metadata_.fuelKgPerLtr
+                                  : gr86::kFuelDensityKgPerLtr;
+    out.fuelUsePerHourL = offsets_.fuelUseIsKgPerHour ? SafeDivide(rawFuelUse, fuelDensity, rawFuelUse) : rawFuelUse;
 
+    out.hasWheelSpeedChannels = (offsets_.wheelSpeed[0].offset >= 0 || offsets_.wheelSpeed[2].offset >= 0);
+    out.hasSurfaceTempChannels = (offsets_.tireSurfaceTemp[0][1].offset >= 0 || offsets_.tireSurfaceTemp[1][1].offset >= 0);
+    out.hasRideHeightChannels = (offsets_.rideHeight[0].offset >= 0 && offsets_.rideHeight[2].offset >= 0);
+    out.hasBrakeAbsCutChannel = (offsets_.brakeAbsCutPct.offset >= 0);
+    out.hasSteeringTorqueChannel = (offsets_.steeringWheelTorque.offset >= 0);
+    out.splitterRideHeightM = ReadScalarFloat(f, bufLen, offsets_.splitterRideHeight, 0.0f);
+    if (out.hasBrakeAbsCutChannel) {
+        const float rawCut = std::fabs(ReadScalarFloat(f, bufLen, offsets_.brakeAbsCutPct, 0.0f));
+        out.brakeAbsCutPct = std::clamp((rawCut <= 1.05f) ? (rawCut * 100.0f) : rawCut, 0.0f, 100.0f);
+    }
+    out.steeringWheelTorqueNm = ReadScalarFloat(f, bufLen, offsets_.steeringWheelTorque, 0.0f);
+    if (offsets_.dcAbs.offset >= 0) {
+        out.liveAbsDial = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(ReadScalarFloat(f, bufLen, offsets_.dcAbs, -1.0f))), 0, 12));
+    }
+    if (offsets_.dcTc.offset >= 0) {
+        out.liveTcDial = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(ReadScalarFloat(f, bufLen, offsets_.dcTc, -1.0f))), 0, 12));
+    }
     for (std::size_t c = 0; c < 4; ++c) {
         out.shockDeflM[c] = ReadScalarFloat(f, bufLen, offsets_.shockDefl[c], 0.0f);
         out.shockVelMs[c] = ReadScalarFloat(f, bufLen, offsets_.shockVel[c], 0.0f);
-        out.tirePressureKpa[c] = ReadScalarFloat(f, bufLen, offsets_.tirePress[c], 206.84f);
+        out.rideHeightM[c] = ReadScalarFloat(f, bufLen, offsets_.rideHeight[c], 0.0f);
+        out.brakeLinePressBar[c] = ReadScalarFloat(f, bufLen, offsets_.brakeLinePress[c], 0.0f);
+        out.tirePressureKpa[c] = (offsets_.tirePress[c].offset >= 0)
+                                     ? ReadScalarFloat(f, bufLen, offsets_.tirePress[c], 0.0f)
+                                     : 0.0f;
+        out.wheelSpeedMs[c] = ReadScalarFloat(f, bufLen, offsets_.wheelSpeed[c], out.speedMs);
         for (std::size_t omi = 0; omi < 3; ++omi) {
-            out.tireTempC[c][omi] = ReadScalarFloat(f, bufLen, offsets_.tireTemp[c][omi], 75.0f);
+            out.tireTempC[c][omi] = (offsets_.tireTemp[c][omi].offset >= 0)
+                                        ? ReadScalarFloat(f, bufLen, offsets_.tireTemp[c][omi], 0.0f)
+                                        : 0.0f;
+            out.tireSurfaceTempC[c][omi] = (offsets_.tireSurfaceTemp[c][omi].offset >= 0)
+                                               ? ReadScalarFloat(f, bufLen, offsets_.tireSurfaceTemp[c][omi], out.tireTempC[c][omi])
+                                               : out.tireTempC[c][omi];
+            if (offsets_.tireWear[c][omi].offset >= 0) {
+                const float w = ReadScalarFloat(f, bufLen, offsets_.tireWear[c][omi], 1.0f);
+                out.tireWearPct[c][omi] = (w <= 1.05f) ? (w * 100.0f) : w;
+            } else {
+                out.tireWearPct[c][omi] = -1.0f;
+            }
         }
     }
 

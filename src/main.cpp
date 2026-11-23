@@ -2,6 +2,7 @@
 #include "audio/ptt_controller.hpp"
 #include "audio/tts_engine.hpp"
 #include "audio/voice_backends_advanced.hpp"
+#include "core/i18n.hpp"
 #include "core/input_manager.hpp"
 #include "core/irsdk_client.hpp"
 #include "core/logger.hpp"
@@ -23,6 +24,7 @@
 #include <memory>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -37,21 +39,63 @@ std::filesystem::path GetUserDataDirectory() {
     return std::filesystem::current_path() / "data";
 }
 
+[[nodiscard]] int ScoreAudioAssetsDirectory(const std::filesystem::path& audioDir) {
+    std::error_code ec;
+    if (!std::filesystem::exists(audioDir, ec)) return -1;
+    int score = 1;
+
+    auto hasFileWithExt = [&ec](const std::filesystem::path& dir, std::string_view ext) {
+        if (!std::filesystem::exists(dir, ec)) return false;
+        for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+            if (e.is_regular_file(ec) && e.path().extension() == ext) return true;
+        }
+        return false;
+    };
+
+    const auto piperDir = audioDir / "piper";
+    if (std::filesystem::exists(piperDir / "piper.exe", ec) && hasFileWithExt(piperDir, ".onnx")) {
+        score += 10;
+    }
+    const auto whisperDir = audioDir / "whisper";
+    const bool hasWhisperExe = std::filesystem::exists(whisperDir / "whisper-cli.exe", ec) ||
+                               std::filesystem::exists(whisperDir / "main.exe", ec);
+    if (hasWhisperExe && hasFileWithExt(whisperDir, ".bin")) {
+        score += 10;
+    }
+    return score;
+}
+
 std::filesystem::path ResolveAudioAssetsDirectory(const std::filesystem::path& userDir) {
     std::error_code ec;
+    std::vector<std::filesystem::path> candidates;
     wchar_t exeBuf[MAX_PATH]{};
     const DWORD n = GetModuleFileNameW(nullptr, exeBuf, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
-        const auto exeAudioDir = std::filesystem::path(exeBuf).parent_path() / "assets" / "audio";
-        if (std::filesystem::exists(exeAudioDir, ec)) {
-            return exeAudioDir;
+        const auto exeDir = std::filesystem::path(exeBuf).parent_path();
+        candidates.push_back(exeDir / "assets" / "audio");
+        if (exeDir.has_parent_path()) {
+            candidates.push_back(exeDir.parent_path() / "assets" / "audio");
+            if (exeDir.parent_path().has_parent_path()) {
+                candidates.push_back(exeDir.parent_path().parent_path() / "assets" / "audio");
+            }
         }
     }
-    const auto cwdAudioDir = std::filesystem::current_path(ec) / "assets" / "audio";
-    if (!ec && std::filesystem::exists(cwdAudioDir, ec)) {
-        return cwdAudioDir;
+    const auto cwd = std::filesystem::current_path(ec);
+    if (!ec) {
+        candidates.push_back(cwd / "assets" / "audio");
     }
-    return userDir / "assets" / "audio";
+    candidates.push_back(userDir / "assets" / "audio");
+
+    std::filesystem::path bestDir = userDir / "assets" / "audio";
+    int bestScore = -1;
+    for (const auto& dir : candidates) {
+        const int s = ScoreAudioAssetsDirectory(dir);
+        if (s > bestScore) {
+            bestScore = s;
+            bestDir = dir;
+        }
+    }
+    return bestDir;
 }
 
 void AttachParentConsoleForCli() noexcept {
@@ -144,6 +188,7 @@ int main(int argc, char* argv[]) {
     if (loadedCfg.has_value()) {
         bootSettings = loadedCfg.value();
     }
+    rb::SetActiveLanguage(bootSettings.language);
 
     rb::LogLevel initialLevel = bootSettings.logLevel;
     bool invalidCliLevel = false;
@@ -212,29 +257,58 @@ int main(int argc, char* argv[]) {
 
     bool lastPreferPiper = ui.Settings().preferPiperTts;
     bool lastPreferWhisper = ui.Settings().preferWhisperStt;
+    rb::AppLanguage lastLanguage = ui.Settings().language;
     std::string lastGeminiApiKey = ui.Settings().geminiApiKey;
     std::string lastGeminiModel = ui.Settings().geminiModel;
+    std::string lastPttAudioDeviceId = ui.Settings().pttAudioDeviceId;
+    std::string lastTtsAudioOutputDeviceId = ui.Settings().ttsAudioOutputDeviceId;
+    uint64_t lastPttContextRev = 0;
+
+    auto buildLlmConfigFromSettings = [](const rb::AppSettings& s) {
+        rb::ai::LlmConfig lc{};
+        lc.provider = static_cast<rb::ai::LlmProvider>(std::clamp(s.aiProviderIndex, 0, 4));
+        lc.ollamaEndpoint = s.ollamaEndpoint;
+        lc.ollamaModel = s.ollamaModel;
+        lc.geminiModel = s.geminiModel;
+        lc.geminiApiKey = s.geminiApiKey;
+        lc.claudeModel = s.claudeModel;
+        lc.claudeApiKey = s.claudeApiKey;
+        lc.openaiModel = s.openaiModel;
+        lc.openaiApiKey = s.openaiApiKey;
+        lc.openrouterModel = s.openrouterModel;
+        lc.openrouterApiKey = s.openrouterApiKey;
+        int timeoutSec = s.ollamaTimeoutSec;
+        if (s.aiProviderIndex == 1) timeoutSec = s.geminiTimeoutSec;
+        else if (s.aiProviderIndex == 2) timeoutSec = s.claudeTimeoutSec;
+        else if (s.aiProviderIndex == 3) timeoutSec = s.openaiTimeoutSec;
+        else if (s.aiProviderIndex == 4) timeoutSec = s.openrouterTimeoutSec;
+        lc.timeoutMs = std::clamp(timeoutSec, 5, 120) * 1000;
+        return lc;
+    };
 
     if (connectLiveIrSdk) {
         const auto& cfg = ui.Settings();
-        auto ttsBackend = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, cfg.preferPiperTts);
-        auto sttBackend = rb::audio::CreatePreferredSttBackend(assetsAudioDir, cfg.preferWhisperStt);
+        auto ttsBackend = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, cfg.preferPiperTts, cfg.language);
+        auto sttBackend = rb::audio::CreatePreferredSttBackend(assetsAudioDir, cfg.preferWhisperStt, cfg.language);
         const std::string ttsName(ttsBackend->Name());
         const std::string sttName(sttBackend->Name());
-        RB_LOG_INFO("Voice backends initialized (assets='{}'): TTS='{}', STT='{}'",
-                    assetsAudioDir.string(), ttsName, sttName);
+        RB_LOG_INFO("Voice backends initialized (assets='{}', lang='{}'): TTS='{}', STT='{}'",
+                    assetsAudioDir.string(), rb::FormatAppLanguageCode(cfg.language), ttsName, sttName);
 
         pipeline.Start(std::make_unique<rb::LiveIrSdkSource>());
+        ttsEngine.SetOutputDeviceId(cfg.ttsAudioOutputDeviceId);
         ttsEngine.Start(&pipeline, std::move(ttsBackend), cfg.audioDuckingEnabled, cfg.audioDuckingAttenuation);
-        pttController.SetGeminiApiKey(cfg.geminiApiKey);
-        pttController.SetGeminiModel(cfg.geminiModel);
+        pttController.SetLlmConfig(buildLlmConfigFromSettings(cfg));
+        pttController.SetInputDeviceId(cfg.pttAudioDeviceId);
         pttController.Start(&pipeline, &pttAdvisor, &ttsEngine, std::move(sttBackend),
                             cfg.pushToTalkBinding.virtualKey,
                             [&inputManager]() { return inputManager.IsPushToTalkHeldAtomic(); });
         ui.SetActiveVoiceBackends(ttsName, sttName);
     } else {
-        auto probeTts = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, ui.Settings().preferPiperTts);
-        auto probeStt = rb::audio::CreatePreferredSttBackend(assetsAudioDir, ui.Settings().preferWhisperStt);
+        auto probeTts = rb::audio::CreatePreferredTtsBackend(
+            assetsAudioDir, ui.Settings().preferPiperTts, ui.Settings().language);
+        auto probeStt = rb::audio::CreatePreferredSttBackend(
+            assetsAudioDir, ui.Settings().preferWhisperStt, ui.Settings().language);
         ui.SetActiveVoiceBackends(std::string(probeTts->Name()), std::string(probeStt->Name()));
     }
 
@@ -250,24 +324,41 @@ int main(int argc, char* argv[]) {
 
         const auto& cfg = ui.Settings();
         ttsEngine.SetDuckingConfig(cfg.audioDuckingEnabled, cfg.audioDuckingAttenuation);
-        if (cfg.geminiApiKey != lastGeminiApiKey) {
-            lastGeminiApiKey = cfg.geminiApiKey;
-            pttController.SetGeminiApiKey(cfg.geminiApiKey);
+        pttController.SetLlmConfig(buildLlmConfigFromSettings(cfg));
+        if (ui.ContextRevision() != lastPttContextRev) {
+            lastPttContextRev = ui.ContextRevision();
+            pttController.SetContext(ui.Recording(),
+                                     ui.CurrentAnalysis(),
+                                     ui.CurrentSetupReport(),
+                                     ui.CurrentCorners(),
+                                     ui.HistoricalTrackRecordSec(),
+                                     ui.ActiveGhostLapSec(),
+                                     ui.ActiveGhostOrigin());
         }
-        if (cfg.geminiModel != lastGeminiModel) {
-            lastGeminiModel = cfg.geminiModel;
-            pttController.SetGeminiModel(cfg.geminiModel);
+        (void)lastGeminiApiKey;
+        (void)lastGeminiModel;
+        if (cfg.pttAudioDeviceId != lastPttAudioDeviceId) {
+            lastPttAudioDeviceId = cfg.pttAudioDeviceId;
+            pttController.SetInputDeviceId(cfg.pttAudioDeviceId);
+        }
+        if (cfg.ttsAudioOutputDeviceId != lastTtsAudioOutputDeviceId) {
+            lastTtsAudioOutputDeviceId = cfg.ttsAudioOutputDeviceId;
+            ttsEngine.SetOutputDeviceId(cfg.ttsAudioOutputDeviceId);
         }
 
         const bool voiceReloadRequested = ui.ConsumeVoiceReloadRequest();
-        if (voiceReloadRequested || cfg.preferPiperTts != lastPreferPiper || cfg.preferWhisperStt != lastPreferWhisper) {
+        if (voiceReloadRequested || cfg.preferPiperTts != lastPreferPiper ||
+            cfg.preferWhisperStt != lastPreferWhisper || cfg.language != lastLanguage) {
             lastPreferPiper = cfg.preferPiperTts;
             lastPreferWhisper = cfg.preferWhisperStt;
-            auto newTts = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, cfg.preferPiperTts);
-            auto newStt = rb::audio::CreatePreferredSttBackend(assetsAudioDir, cfg.preferWhisperStt);
+            lastLanguage = cfg.language;
+            rb::SetActiveLanguage(cfg.language);
+            auto newTts = rb::audio::CreatePreferredTtsBackend(assetsAudioDir, cfg.preferPiperTts, cfg.language);
+            auto newStt = rb::audio::CreatePreferredSttBackend(assetsAudioDir, cfg.preferWhisperStt, cfg.language);
             const std::string ttsName(newTts->Name());
             const std::string sttName(newStt->Name());
-            RB_LOG_INFO("Voice backends reloaded: TTS='{}', STT='{}'", ttsName, sttName);
+            RB_LOG_INFO("Voice backends reloaded (lang='{}'): TTS='{}', STT='{}'",
+                        rb::FormatAppLanguageCode(cfg.language), ttsName, sttName);
             if (connectLiveIrSdk) {
                 ttsEngine.SetBackend(std::move(newTts));
                 pttController.SetBackend(std::move(newStt));

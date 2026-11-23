@@ -206,7 +206,6 @@ add_library(racingbuddy_core STATIC
     src/core/session_info_parser.cpp
     src/core/ibt_reader.cpp
     src/core/garage61_importer.cpp
-    src/core/synthetic_source.cpp
     src/core/irsdk_client.cpp
     src/core/telemetry_pipeline.cpp
     src/analysis/math_channels.cpp
@@ -215,6 +214,7 @@ add_library(racingbuddy_core STATIC
     src/analysis/telemetry_interpreter.cpp
     src/analysis/stint_validator.cpp
     src/analysis/tire_calculator.cpp
+    src/analysis/empirical_lab.cpp
     src/analysis/setup_diagnostics.cpp
     src/ai/setup_guardrail.cpp
     src/ai/llm_advisor.cpp
@@ -224,6 +224,9 @@ add_library(racingbuddy_core STATIC
     src/ui/telemetry_views.cpp
     src/ui/help_widget.cpp
     src/ui/interpretation_view.cpp
+    src/ui/tire_visual_widget.cpp
+    src/ui/suspension_visual_widget.cpp
+    src/ui/empirical_lab_view.cpp
     src/ui/setup_view.cpp
     src/ui/settings_view.cpp
     src/ui/dashboard_panels.cpp
@@ -305,6 +308,7 @@ if(RACINGBUDDY_BUILD_TESTS)
         tests/test_ghost_manager.cpp
         tests/test_telemetry_interpreter.cpp
         tests/test_gr86_setup_and_tires.cpp
+        tests/test_empirical_lab.cpp
         tests/test_ai_guardrail_and_clients.cpp
         tests/test_spsc_ghost_and_coaching.cpp
         tests/test_audio_queue.cpp

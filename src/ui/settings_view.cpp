@@ -1,5 +1,6 @@
 #include "ui/settings_view.hpp"
 #include "ai/llm_advisor.hpp"
+#include "core/i18n.hpp"
 #include "ui/help_widget.hpp"
 
 #include <imgui.h>
@@ -36,13 +37,16 @@ void SettingsView::RenderShortcutRow(const char* label,
         ImGui::TextDisabled("%s", hint);
     }
 
+    const AppLanguage lang = GetActiveLanguage();
     ImGui::TableNextColumn();
     const bool isCapturing = (capturingAction_.has_value() && *capturingAction_ == action);
     if (isCapturing) {
-        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.2f, 1.0f),
-                           "Presiona tecla o boton del volante (ESC cancela)...");
+        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.2f, 1.0f), "%s",
+                           Tr(lang,
+                              "Presiona tecla o boton del volante (ESC cancela)...",
+                              "Press key or wheel button (ESC cancels)..."));
     } else {
-        const std::string text = FormatBindingLabel(binding);
+        const std::string text = FormatBindingLabel(binding, lang);
         ImGui::TextColored(binding.IsBound() ? ImVec4(0.30f, 0.88f, 1.0f, 1.0f)
                                              : ImVec4(0.60f, 0.60f, 0.60f, 1.0f),
                            "%s", text.c_str());
@@ -50,11 +54,11 @@ void SettingsView::RenderShortcutRow(const char* label,
 
     ImGui::TableNextColumn();
     if (isCapturing) {
-        if (ImGui::SmallButton("Cancelar")) {
+        if (ImGui::SmallButton(Tr(lang, "Cancelar", "Cancel"))) {
             capturingAction_.reset();
         }
     } else {
-        if (ImGui::SmallButton("Asignar")) {
+        if (ImGui::SmallButton(Tr(lang, "Asignar", "Bind"))) {
             capturingAction_ = action;
             statusBanner_.clear();
             if (inputManager) {
@@ -62,10 +66,10 @@ void SettingsView::RenderShortcutRow(const char* label,
             }
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Limpiar")) {
+        if (ImGui::SmallButton(Tr(lang, "Limpiar", "Clear"))) {
             binding = InputBinding{};
             outChanged = true;
-            statusBanner_ = "Atajo limpiado.";
+            statusBanner_ = Tr(lang, "Atajo limpiado.", "Shortcut cleared.");
         }
     }
 
@@ -76,8 +80,11 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
                                                 InputManager* inputManager,
                                                 bool* windowOpen) {
     RenderResult result{};
+    AppLanguage lang = settings.language;
+    SetActiveLanguage(lang);
 
-    if (!ImGui::Begin("Settings / Configuracion", windowOpen)) {
+    if (!ImGui::Begin(Tr(lang, "Settings / Configuracion###SettingsWindow", "Settings###SettingsWindow"),
+                      windowOpen)) {
         ImGui::End();
         return result;
     }
@@ -100,40 +107,46 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
             }
             capturingAction_.reset();
             result.settingsChanged = true;
-            statusBanner_ = "Atajo actualizado: " + FormatBindingLabel(captured);
+            statusBanner_ = std::string(Tr(lang, "Atajo actualizado: ", "Shortcut updated: ")) +
+                            FormatBindingLabel(captured, lang);
         } else if (cancelled) {
             capturingAction_.reset();
-            statusBanner_ = "Asignacion cancelada.";
+            statusBanner_ = Tr(lang, "Asignacion cancelada.", "Binding cancelled.");
         }
     }
 
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "ATAJOS DE TECLADO Y VOLANTE / JOYSTICK");
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang, "ATAJOS DE TECLADO Y VOLANTE / JOYSTICK", "KEYBOARD & WHEEL / JOYSTICK SHORTCUTS"));
     RenderSectionHelpButton("settings_panel");
-    ImGui::TextDisabled("Soporta teclado (con Ctrl/Alt/Shift) o cualquier boton de volantes y button boxes DirectInput.");
+    ImGui::TextDisabled("%s", Tr(lang,
+                                 "Soporta teclado (con Ctrl/Alt/Shift) o cualquier boton de volantes y button boxes DirectInput.",
+                                 "Supports keyboard (Ctrl/Alt/Shift) or any DirectInput steering wheel or button-box button."));
     ImGui::Separator();
 
     if (ImGui::BeginTable("ShortcutsTable", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Accion", ImGuiTableColumnFlags_WidthStretch, 0.42f);
-        ImGui::TableSetupColumn("Asignacion Actual", ImGuiTableColumnFlags_WidthStretch, 0.36f);
-        ImGui::TableSetupColumn("Controles", ImGuiTableColumnFlags_WidthFixed, 130.0f);
+        ImGui::TableSetupColumn(Tr(lang, "Accion", "Action"), ImGuiTableColumnFlags_WidthStretch, 0.42f);
+        ImGui::TableSetupColumn(Tr(lang, "Asignacion Actual", "Current Binding"), ImGuiTableColumnFlags_WidthStretch, 0.36f);
+        ImGui::TableSetupColumn(Tr(lang, "Controles", "Controls"), ImGuiTableColumnFlags_WidthFixed, 130.0f);
         ImGui::TableHeadersRow();
 
-        RenderShortcutRow("Alternar HUD / Dashboard",
-                          "Cambia entre modo boxes y overlay en pista",
+        RenderShortcutRow(Tr(lang, "Alternar HUD / Dashboard", "Toggle HUD / Dashboard"),
+                          Tr(lang, "Cambia entre modo boxes y overlay en pista", "Switches between Garage Dashboard and Track HUD"),
                           ShortcutAction::ToggleHudMode,
                           settings.toggleHudBinding,
                           inputManager,
                           result.settingsChanged);
 
-        RenderShortcutRow("Editar Posicion Overlays HUD",
-                          "Activa/bloquea el arrastre de widgets del HUD (evita conflictos con iRacing)",
+        RenderShortcutRow(Tr(lang, "Editar Posicion Overlays HUD", "Edit HUD Overlay Layout"),
+                          Tr(lang, "Activa/bloquea el arrastre de widgets del HUD (evita conflictos con iRacing)",
+                                   "Toggles/locks dragging of HUD overlay widgets (avoids iRacing focus conflicts)"),
                           ShortcutAction::ToggleHudEditMode,
                           settings.toggleHudEditBinding,
                           inputManager,
                           result.settingsChanged);
 
-        RenderShortcutRow("Push-to-Talk (Ingeniero AI)",
-                          "Mantener pulsado para consultar por voz en cabina",
+        RenderShortcutRow(Tr(lang, "Push-to-Talk (Ingeniero AI)", "Push-to-Talk (AI Engineer)"),
+                          Tr(lang, "Mantener pulsado para consultar por voz en cabina",
+                                   "Hold to ask the AI engineer by voice from the cockpit"),
                           ShortcutAction::PushToTalk,
                           settings.pushToTalkBinding,
                           inputManager,
@@ -142,11 +155,13 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
         ImGui::EndTable();
     }
 
-    if (ImGui::SmallButton("Limpiar Todos los Atajos")) {
+    if (ImGui::SmallButton(Tr(lang, "Limpiar Todos los Atajos", "Clear All Shortcuts"))) {
         settings.ResetShortcutDefaults();
         capturingAction_.reset();
         result.settingsChanged = true;
-        statusBanner_ = "Todos los atajos quedaron libres (sin asignar).";
+        statusBanner_ = Tr(lang,
+                           "Todos los atajos quedaron libres (sin asignar).",
+                           "All shortcuts have been cleared (unassigned).");
     }
 
     if (!statusBanner_.empty()) {
@@ -156,14 +171,17 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "VOLANTES Y JOYSTICKS CONECTADOS (DirectInput8)");
-    if (ImGui::SmallButton("Refrescar Dispositivos") && inputManager) {
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang, "VOLANTES Y JOYSTICKS CONECTADOS (DirectInput8)", "CONNECTED WHEELS & JOYSTICKS (DirectInput8)"));
+    if (ImGui::SmallButton(Tr(lang, "Refrescar Dispositivos", "Refresh Devices")) && inputManager) {
         inputManager->RefreshDevices();
     }
     if (inputManager) {
         const auto devices = inputManager->GetConnectedJoysticks();
         if (devices.empty()) {
-            ImGui::TextDisabled("No se detectaron volantes o joysticks conectados.");
+            ImGui::TextDisabled("%s", Tr(lang,
+                                         "No se detectaron volantes o joysticks conectados.",
+                                         "No connected wheels or joysticks detected."));
         } else {
             for (const auto& d : devices) {
                 ImGui::BulletText("%s", d.productName.c_str());
@@ -173,13 +191,47 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "SISTEMA DE UNIDADES (Estilo iRacing)");
-    static constexpr const char* kUnitSystemLabels[] = {
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s", Tr(lang, "IDIOMA / LANGUAGE", "LANGUAGE / IDIOMA"));
+    static constexpr const char* kLanguageLabels[] = {
+        "Espanol",
+        "English"
+    };
+    int langIdx = (settings.language == AppLanguage::English) ? 1 : 0;
+    if (ImGui::Combo(Tr(lang, "Idioma de la Aplicacion", "Application Language"),
+                     &langIdx, kLanguageLabels, IM_ARRAYSIZE(kLanguageLabels))) {
+        const AppLanguage newLang = (langIdx == 1) ? AppLanguage::English : AppLanguage::Spanish;
+        if (newLang != settings.language) {
+            settings.language = newLang;
+            SetActiveLanguage(settings.language);
+            lang = settings.language;
+            statusBanner_ = Tr(lang, "Idioma cambiado a Espanol.", "Language switched to English.");
+            RB_LOG_INFO("Application language changed via Settings UI to '{}'",
+                        FormatAppLanguageCode(settings.language));
+            result.settingsChanged = true;
+            result.reloadVoiceBackends = true;
+            result.languageChanged = true;
+        }
+    }
+    ImGui::TextDisabled("%s", Tr(lang,
+                                 "Cambia textos de interfaz, diagnosticos, glosario de ayuda, prompts AI y voz (Whisper/TTS).",
+                                 "Switches UI labels, diagnostics, help glossary, AI prompts and voice (Whisper/TTS)."));
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang, "SISTEMA DE UNIDADES (Estilo iRacing)", "UNIT SYSTEM (iRacing Style)"));
+    static constexpr const char* kUnitSystemLabelsEs[] = {
         "Metrico (kPa, C, km/h, mm, N/mm, L)",
         "Imperial / English (psi, F, mph, in, lbs/in, gal)"
     };
+    static constexpr const char* kUnitSystemLabelsEn[] = {
+        "Metric (kPa, C, km/h, mm, N/mm, L)",
+        "Imperial / English (psi, F, mph, in, lbs/in, gal)"
+    };
     int unitIdx = (settings.unitSystem == UnitSystem::Imperial) ? 1 : 0;
-    if (ImGui::Combo("Unidades de Telemetria y Setup", &unitIdx, kUnitSystemLabels, IM_ARRAYSIZE(kUnitSystemLabels))) {
+    const char* const* unitLabels = IsEnglish(lang) ? kUnitSystemLabelsEn : kUnitSystemLabelsEs;
+    if (ImGui::Combo(Tr(lang, "Unidades de Telemetria y Setup", "Telemetry & Setup Units"),
+                     &unitIdx, unitLabels, 2)) {
         settings.unitSystem = (unitIdx == 1) ? UnitSystem::Imperial : UnitSystem::Metric;
         RB_LOG_INFO("Unit system changed via Settings UI to '{}'", FormatUnitSystemName(settings.unitSystem));
         result.settingsChanged = true;
@@ -187,20 +239,29 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "INICIO DE LA APLICACION");
-    if (ImGui::Checkbox("Iniciar directamente en modo Overlays (HUD)", &settings.startInHudMode)) {
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang, "INICIO DE LA APLICACION", "APPLICATION STARTUP"));
+    if (ImGui::Checkbox(Tr(lang, "Iniciar directamente en modo Overlays (HUD)", "Start directly in Overlays (HUD) mode"),
+                        &settings.startInHudMode)) {
         result.settingsChanged = true;
     }
-    ImGui::TextDisabled("Tambien puedes iniciar directo a Overlays pasando --overlays o --hud por linea de comandos.");
+    ImGui::TextDisabled("%s", Tr(lang,
+                                 "Tambien puedes iniciar directo a Overlays pasando --overlays o --hud por linea de comandos.",
+                                 "You can also launch directly into Overlays by passing --overlays or --hud on the command line."));
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "DIAGNOSTICO Y LOGS ASINCRONOS (spdlog)");
-    static constexpr const char* kLogLevelNames[] = {
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang, "DIAGNOSTICO Y LOGS ASINCRONOS (spdlog)", "DIAGNOSTICS & ASYNC LOGS (spdlog)"));
+    static constexpr const char* kLogLevelNamesEs[] = {
         "trace", "debug", "info (Defecto)", "warn", "error", "critical", "off"
     };
+    static constexpr const char* kLogLevelNamesEn[] = {
+        "trace", "debug", "info (Default)", "warn", "error", "critical", "off"
+    };
     int logIdx = static_cast<int>(settings.logLevel);
-    if (ImGui::Combo("Nivel de Log en Disco", &logIdx, kLogLevelNames, IM_ARRAYSIZE(kLogLevelNames))) {
+    const char* const* logNames = IsEnglish(lang) ? kLogLevelNamesEn : kLogLevelNamesEs;
+    if (ImGui::Combo(Tr(lang, "Nivel de Log en Disco", "Disk Log Level"), &logIdx, logNames, 7)) {
         settings.logLevel = static_cast<LogLevel>(logIdx);
         SetLogLevel(settings.logLevel);
         RB_LOG_INFO("Runtime log level changed via Settings UI to '{}'", FormatLogLevelName(settings.logLevel));
@@ -208,25 +269,126 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
     }
     const auto logPath = ActiveLogFilePath();
     if (!logPath.empty()) {
-        ImGui::TextDisabled("Archivo: %s", logPath.string().c_str());
+        ImGui::TextDisabled(Tr(lang, "Archivo: %s", "File: %s"), logPath.string().c_str());
     }
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "AUDIO Y VOZ");
-    if (ImGui::Checkbox("Atenuacion automatica de iRacing al hablar (Ducking)", &settings.audioDuckingEnabled)) {
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s", Tr(lang, "AUDIO Y VOZ", "AUDIO & VOICE"));
+
+    // PTT Microphone (Input) & Voice/Coach Output Device selectors (WASAPI)
+    if (!audioDevicesEnumerated_) {
+        audioCaptureDevices_ = audio::EnumerateAudioCaptureDevices();
+        audioRenderDevices_ = audio::EnumerateAudioRenderDevices();
+        audioDevicesEnumerated_ = true;
+    }
+
+    auto renderAudioDeviceCombo = [&](const char* comboLabel,
+                                      const char* refreshId,
+                                      const std::vector<audio::AudioInputDeviceInfo>& list,
+                                      std::string& selectedId,
+                                      std::string& selectedName,
+                                      const char* logRole) {
+        std::string currentLabel = Tr(lang, "Predeterminado del sistema (Windows)", "System Default (Windows)");
+        if (!selectedId.empty()) {
+            bool found = false;
+            for (const auto& dev : list) {
+                if (dev.deviceId == selectedId) {
+                    currentLabel = dev.friendlyName;
+                    if (dev.isDefault) {
+                        currentLabel += Tr(lang, " [Predeterminado]", " [Default]");
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                currentLabel = (selectedName.empty() ? selectedId : selectedName) +
+                               Tr(lang, " [Desconectado]", " [Disconnected]");
+            }
+        }
+        ImGui::SetNextItemWidth(340.0f);
+        if (ImGui::BeginCombo(comboLabel, currentLabel.c_str())) {
+            const bool isDefaultSel = selectedId.empty();
+            if (ImGui::Selectable(Tr(lang, "Predeterminado del sistema (Windows)", "System Default (Windows)"), isDefaultSel)) {
+                if (!selectedId.empty()) {
+                    selectedId.clear();
+                    selectedName.clear();
+                    result.settingsChanged = true;
+                    RB_LOG_INFO("{} audio device set to system default via Settings UI", logRole);
+                }
+            }
+            if (isDefaultSel) ImGui::SetItemDefaultFocus();
+
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                const auto& dev = list[i];
+                std::string label = dev.friendlyName;
+                if (dev.isDefault) {
+                    label += Tr(lang, " [Predeterminado]", " [Default]");
+                }
+                const bool selected = (selectedId == dev.deviceId);
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(label.c_str(), selected)) {
+                    if (selectedId != dev.deviceId) {
+                        selectedId = dev.deviceId;
+                        selectedName = dev.friendlyName;
+                        result.settingsChanged = true;
+                        RB_LOG_INFO("{} audio device changed via Settings UI to '{}'", logRole, dev.friendlyName);
+                    }
+                }
+                if (selected) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        if (refreshId) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(refreshId)) {
+                audioCaptureDevices_ = audio::EnumerateAudioCaptureDevices();
+                audioRenderDevices_ = audio::EnumerateAudioRenderDevices();
+                audioDevicesEnumerated_ = true;
+            }
+        }
+    };
+
+    renderAudioDeviceCombo(Tr(lang, "Microfono para PTT (Entrada)", "PTT Microphone (Input)"),
+                           Tr(lang, "Refrescar##AudioDevs", "Refresh##AudioDevs"),
+                           audioCaptureDevices_,
+                           settings.pttAudioDeviceId,
+                           settings.pttAudioDeviceName,
+                           "PTT input");
+    renderAudioDeviceCombo(Tr(lang, "Dispositivo de Salida (Coach / Radio)", "Audio Output Device (Coach / Radio)"),
+                           nullptr,
+                           audioRenderDevices_,
+                           settings.ttsAudioOutputDeviceId,
+                           settings.ttsAudioOutputDeviceName,
+                           "TTS output");
+
+    if (ImGui::Checkbox(Tr(lang,
+                           "Atenuacion automatica de iRacing al hablar (Ducking)",
+                           "Automatic iRacing volume ducking during voice playback"),
+                        &settings.audioDuckingEnabled)) {
         result.settingsChanged = true;
     }
     if (settings.audioDuckingEnabled) {
-        if (ImGui::SliderFloat("Volumen del simulador durante locucion", &settings.audioDuckingAttenuation, 0.10f, 1.00f, "%.2f")) {
+        if (ImGui::SliderFloat(Tr(lang,
+                                  "Volumen del simulador durante locucion",
+                                  "Simulator volume while speaking"),
+                               &settings.audioDuckingAttenuation, 0.10f, 1.00f, "%.2f")) {
             result.settingsChanged = true;
         }
     }
-    if (ImGui::Checkbox("Usar Piper ONNX local para TTS si hay modelo en assets/audio/piper", &settings.preferPiperTts)) {
+    if (ImGui::Checkbox(Tr(lang,
+                           "Usar Piper ONNX local para TTS si hay modelo en assets/audio/piper",
+                           "Use local Piper ONNX for TTS when a voice model exists in assets/audio/piper"),
+                        &settings.preferPiperTts)) {
         result.settingsChanged = true;
         result.reloadVoiceBackends = true;
     }
-    if (ImGui::Checkbox("Usar whisper.cpp local para STT si hay modelo en assets/audio/whisper", &settings.preferWhisperStt)) {
+    if (ImGui::Checkbox(Tr(lang,
+                           "Usar whisper.cpp local para STT si hay modelo en assets/audio/whisper",
+                           "Use local whisper.cpp for STT when a model exists in assets/audio/whisper"),
+                        &settings.preferWhisperStt)) {
         result.settingsChanged = true;
         result.reloadVoiceBackends = true;
     }
@@ -234,68 +396,98 @@ SettingsView::RenderResult SettingsView::Render(AppSettings& settings,
     const bool piperActive = activeTtsBackend_.find("Piper") != std::string::npos;
     const bool whisperActive = activeSttBackend_.find("whisper") != std::string::npos;
     ImGui::TextColored(piperActive ? ImVec4(0.30f, 0.90f, 0.45f, 1.0f) : ImVec4(0.75f, 0.78f, 0.82f, 1.0f),
-                       "TTS activo: %s", activeTtsBackend_.c_str());
+                       Tr(lang, "TTS activo: %s", "Active TTS: %s"), activeTtsBackend_.c_str());
     ImGui::SameLine(0.0f, 18.0f);
     ImGui::TextColored(whisperActive ? ImVec4(0.30f, 0.90f, 0.45f, 1.0f) : ImVec4(0.75f, 0.78f, 0.82f, 1.0f),
-                       "STT activo: %s", activeSttBackend_.c_str());
+                       Tr(lang, "STT activo: %s", "Active STT: %s"), activeSttBackend_.c_str());
+    if (settings.preferPiperTts && !piperActive) {
+        ImGui::TextDisabled("%s", Tr(lang,
+                                     "Nota: agrega una voz es_*.onnx en piper/ para activar Piper en Espanol (usando Windows SAPI5).",
+                                     "Note: add an en_*.onnx voice inside piper/ for English Piper TTS (using Windows SAPI5 meanwhile)."));
+    }
 
     const std::filesystem::path baseAudioDir =
         assetsAudioDir_.empty() ? (std::filesystem::current_path() / "assets" / "audio") : assetsAudioDir_;
-    if (ImGui::SmallButton("Abrir carpeta Piper")) {
+    if (ImGui::SmallButton(Tr(lang, "Abrir carpeta Piper", "Open Piper folder"))) {
         OpenOrCreateDirectoryInExplorer(baseAudioDir / "piper");
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Abrir carpeta Whisper")) {
+    if (ImGui::SmallButton(Tr(lang, "Abrir carpeta Whisper", "Open Whisper folder"))) {
         OpenOrCreateDirectoryInExplorer(baseAudioDir / "whisper");
     }
     ImGui::SameLine();
-    if (ImGui::SmallButton("Recargar modelos")) {
+    if (ImGui::SmallButton(Tr(lang, "Recargar modelos", "Reload models"))) {
         result.reloadVoiceBackends = true;
     }
-    ImGui::TextDisabled("Carpeta modelos: %s", baseAudioDir.string().c_str());
+    ImGui::TextDisabled(Tr(lang, "Carpeta modelos: %s", "Models folder: %s"), baseAudioDir.string().c_str());
 
     ImGui::Spacing();
     ImGui::Separator();
-    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "ASISTENTE AI (GOOGLE GEMINI)");
-    if (!geminiKeySynced_) {
+    ImGui::TextColored(ImVec4(0.25f, 0.85f, 1.0f, 1.0f), "%s",
+                       Tr(lang, "ASISTENTE AI (CLAVES API: GEMINI / CLAUDE / OPENAI / OPENROUTER)",
+                                "AI ASSISTANT (API KEYS: GEMINI / CLAUDE / OPENAI / OPENROUTER)"));
+    if (!aiKeysSynced_) {
         std::snprintf(geminiKeyBuf_, sizeof(geminiKeyBuf_), "%s", settings.geminiApiKey.c_str());
-        geminiKeySynced_ = true;
+        std::snprintf(claudeKeyBuf_, sizeof(claudeKeyBuf_), "%s", settings.claudeApiKey.c_str());
+        std::snprintf(openaiKeyBuf_, sizeof(openaiKeyBuf_), "%s", settings.openaiApiKey.c_str());
+        std::snprintf(openrouterKeyBuf_, sizeof(openrouterKeyBuf_), "%s", settings.openrouterApiKey.c_str());
+        aiKeysSynced_ = true;
     }
-    const ImGuiInputTextFlags keyFlags = showGeminiKey_ ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_Password;
-    ImGui::SetNextItemWidth(340.0f);
-    if (ImGui::InputText("Gemini API Key", geminiKeyBuf_, sizeof(geminiKeyBuf_), keyFlags)) {
-        std::string trimmed(geminiKeyBuf_);
-        while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t' || trimmed.front() == '\r' || trimmed.front() == '\n')) {
-            trimmed.erase(trimmed.begin());
+    ImGui::Checkbox(Tr(lang, "Mostrar claves API", "Show API keys"), &showApiKeys_);
+    const ImGuiInputTextFlags keyFlags = showApiKeys_ ? ImGuiInputTextFlags_None : ImGuiInputTextFlags_Password;
+
+    auto renderApiKeyField = [&](const char* label, const char* clearId, const char* envName,
+                                 char* buf, std::size_t bufSz, std::string& targetKey,
+                                 const std::string& resolvedKey) {
+        ImGui::SetNextItemWidth(340.0f);
+        if (ImGui::InputText(label, buf, bufSz, keyFlags)) {
+            std::string trimmed(buf);
+            while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t' || trimmed.front() == '\r' || trimmed.front() == '\n')) {
+                trimmed.erase(trimmed.begin());
+            }
+            while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t' || trimmed.back() == '\r' || trimmed.back() == '\n')) {
+                trimmed.pop_back();
+            }
+            if (trimmed != targetKey) {
+                targetKey = trimmed;
+                result.settingsChanged = true;
+            }
         }
-        while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t' || trimmed.back() == '\r' || trimmed.back() == '\n')) {
-            trimmed.pop_back();
+        ImGui::SameLine();
+        if (ImGui::SmallButton(clearId)) {
+            buf[0] = '\0';
+            if (!targetKey.empty()) {
+                targetKey.clear();
+                result.settingsChanged = true;
+            }
         }
-        if (trimmed != settings.geminiApiKey) {
-            settings.geminiApiKey = trimmed;
-            result.settingsChanged = true;
+        if (!targetKey.empty()) {
+            ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f),
+                               Tr(lang, "Guardada en settings.json (prioridad sobre %s).",
+                                        "Saved in settings.json (takes precedence over %s)."),
+                               envName);
+        } else if (!resolvedKey.empty()) {
+            ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f),
+                               Tr(lang, "Usando variable de entorno %s.", "Using %s environment variable."),
+                               envName);
+        } else {
+            ImGui::TextDisabled(Tr(lang, "Sin clave (pegala aqui o define %s).", "No key (paste here or set %s)."),
+                                envName);
         }
-    }
-    ImGui::SameLine();
-    ImGui::Checkbox("Mostrar", &showGeminiKey_);
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Limpiar##GeminiKey")) {
-        geminiKeyBuf_[0] = '\0';
-        if (!settings.geminiApiKey.empty()) {
-            settings.geminiApiKey.clear();
-            result.settingsChanged = true;
-        }
-    }
-    if (!settings.geminiApiKey.empty()) {
-        ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f),
-                           "Clave guardada localmente en settings.json (tiene prioridad sobre GEMINI_API_KEY).");
-    } else if (!ai::LlmAdvisor::ResolveGeminiApiKey(ai::LlmConfig{}).empty()) {
-        ImGui::TextColored(ImVec4(0.30f, 0.90f, 0.45f, 1.0f),
-                           "Usando variable de entorno GEMINI_API_KEY del sistema.");
-    } else {
-        ImGui::TextColored(ImVec4(1.0f, 0.72f, 0.25f, 1.0f),
-                           "Sin clave configurada (pegala aqui o define GEMINI_API_KEY en Windows).");
-    }
+    };
+
+    renderApiKeyField("Gemini API Key", Tr(lang, "Limpiar##GeminiKey", "Clear##GeminiKey"), "GEMINI_API_KEY",
+                      geminiKeyBuf_, sizeof(geminiKeyBuf_), settings.geminiApiKey,
+                      ai::LlmAdvisor::ResolveGeminiApiKey(ai::LlmConfig{}));
+    renderApiKeyField("Claude API Key (Anthropic)", Tr(lang, "Limpiar##ClaudeKey", "Clear##ClaudeKey"), "ANTHROPIC_API_KEY",
+                      claudeKeyBuf_, sizeof(claudeKeyBuf_), settings.claudeApiKey,
+                      ai::LlmAdvisor::ResolveClaudeApiKey(ai::LlmConfig{}));
+    renderApiKeyField("OpenAI API Key", Tr(lang, "Limpiar##OpenAiKey", "Clear##OpenAiKey"), "OPENAI_API_KEY",
+                      openaiKeyBuf_, sizeof(openaiKeyBuf_), settings.openaiApiKey,
+                      ai::LlmAdvisor::ResolveOpenAiApiKey(ai::LlmConfig{}));
+    renderApiKeyField("OpenRouter API Key", Tr(lang, "Limpiar##OpenRouterKey", "Clear##OpenRouterKey"), "OPENROUTER_API_KEY",
+                      openrouterKeyBuf_, sizeof(openrouterKeyBuf_), settings.openrouterApiKey,
+                      ai::LlmAdvisor::ResolveOpenRouterApiKey(ai::LlmConfig{}));
 
     ImGui::End();
     return result;

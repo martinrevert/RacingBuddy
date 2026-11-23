@@ -35,6 +35,7 @@ void TelemetryPipeline::Start(std::unique_ptr<ITelemetrySource> source,
     currentLapSampleCount_ = 0;
     currentLapNumber_ = -1;
     currentLapStartTimeSec_ = 0.0f;
+    lapTimerFreezeCleared_ = false;
     droppedSamples_.store(0, std::memory_order_relaxed);
 
     running_.store(true, std::memory_order_release);
@@ -132,19 +133,27 @@ void TelemetryPipeline::ConsumerLoop() {
         if (currentLapNumber_ < 0) {
             currentLapNumber_ = sample.lap;
             currentLapStartTimeSec_ = static_cast<float>(sample.sessionTimeSec);
+            lapTimerFreezeCleared_ = (sample.lapCurrentLapTimeSec >= 0.0f && sample.lapCurrentLapTimeSec < 5.0f);
         } else if (sample.lap != currentLapNumber_) {
             FinalizeCurrentLapBuffer();
             currentLapNumber_ = sample.lap;
             currentLapStartTimeSec_ = static_cast<float>(sample.sessionTimeSec);
+            lapTimerFreezeCleared_ = false;
         }
 
         if (currentLapSampleCount_ < kMaxSamplesPerLap) {
             (*currentLapRing_)[currentLapSampleCount_++] = sample;
         }
 
-        const float elapsedLapTime = sample.lapCurrentLapTimeSec > 0.0f
+        const float sinceLapStartSec = std::max(0.0f, static_cast<float>(sample.sessionTimeSec) - currentLapStartTimeSec_);
+        if (!lapTimerFreezeCleared_ &&
+            sample.lapCurrentLapTimeSec >= 0.0f &&
+            sample.lapCurrentLapTimeSec <= std::max(4.0f, sinceLapStartSec + 1.25f)) {
+            lapTimerFreezeCleared_ = true;
+        }
+        const float elapsedLapTime = (lapTimerFreezeCleared_ && sample.lapCurrentLapTimeSec > 0.0f)
                                          ? sample.lapCurrentLapTimeSec
-                                         : std::max(0.0f, static_cast<float>(sample.sessionTimeSec) - currentLapStartTimeSec_);
+                                         : sinceLapStartSec;
 
         CoachingEvent evt{};
         if (coachingEngine_.ProcessSample(sample, ghostManager_, trackInfo_.trackLengthMeters, evt)) {

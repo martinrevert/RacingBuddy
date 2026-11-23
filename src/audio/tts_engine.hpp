@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
@@ -41,6 +42,8 @@ public:
     void SetBackend(std::unique_ptr<ITtsBackend> backend);
     void EnqueueEngineerReply(std::string phrase, float currentDistMeters, float trackLengthMeters);
     void SetDuckingConfig(bool enabled, float attenuation) noexcept;
+    void SetOutputDeviceId(std::string deviceId);
+    [[nodiscard]] std::string OutputDeviceId() const;
 
     [[nodiscard]] bool IsRunning() const noexcept { return running_.load(std::memory_order_acquire); }
     [[nodiscard]] std::size_t CachedPhraseCount() const noexcept { return phraseCache_.size(); }
@@ -59,6 +62,8 @@ private:
 
     std::atomic<bool> duckingEnabled_{true};
     std::atomic<float> duckingAttenuation_{0.45f};
+    mutable std::mutex deviceMutex_;
+    std::string outputDeviceId_;
     std::atomic<bool> running_{false};
     std::thread worker_;
 };

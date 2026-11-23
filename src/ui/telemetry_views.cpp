@@ -1,5 +1,6 @@
 #include "ui/telemetry_views.hpp"
 #include "analysis/telemetry_interpreter.hpp"
+#include "core/i18n.hpp"
 #include "ui/help_widget.hpp"
 
 #include <imgui.h>
@@ -292,18 +293,25 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
             damperBinCenters_[b] = DamperVelMmsToDisplay(
                 math_->damperHistograms[0].binCentersMmS[b], unitSystem_);
           }
+          corners_ = SegmentLapCorners(*lap_, *math_, ghost_);
+        } else {
+          corners_.clear();
         }
   }
 
   void TelemetryWorkbenchView::Render() {
-    if (!ImGui::Begin("Estacion de Telemetria (Telemetry Workbench)")) {
+    const AppLanguage lang = GetActiveLanguage();
+    if (!ImGui::Begin(Tr(lang,
+                         "Estacion de Telemetria (Telemetry Workbench)###TelemetryWorkbenchWindow",
+                         "Telemetry Workbench###TelemetryWorkbenchWindow"))) {
       ImGui::End();
       return;
     }
 
     if (!lap_ || lap_->empty()) {
-      ImGui::TextDisabled("Sin vuelta seleccionada. Selecciona una vuelta en "
-                          "el Gestor de Sesion.");
+      ImGui::TextDisabled("%s", Tr(lang,
+                                   "Sin vuelta seleccionada. Selecciona una vuelta en el Gestor de Sesion.",
+                                   "No lap selected. Select a lap in the Session Manager."));
       RenderSectionHelpButton("workbench_overview");
       ImGui::End();
       return;
@@ -327,25 +335,26 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
     char dampAxisLabel[48];
     char mapXAxisLabel[32];
     char mapYAxisLabel[32];
-    std::snprintf(distAxisLabel, sizeof(distAxisLabel), "Distancia (%s)",
+    std::snprintf(distAxisLabel, sizeof(distAxisLabel), Tr(lang, "Distancia (%s)", "Distance (%s)"),
                   distUnit);
-    std::snprintf(speedAxisLabel, sizeof(speedAxisLabel), "Velocidad (%s)",
+    std::snprintf(speedAxisLabel, sizeof(speedAxisLabel), Tr(lang, "Velocidad (%s)", "Speed (%s)"),
                   speedUnit);
     std::snprintf(bumpAxisLabel, sizeof(bumpAxisLabel),
-                  "Deflexion vs Tope (%s)", fineUnit);
-    std::snprintf(dampAxisLabel, sizeof(dampAxisLabel), "Velocidad (%s)",
+                  Tr(lang, "Deflexion vs Tope (%s)", "Bumpstop Deflection (%s)"), fineUnit);
+    std::snprintf(dampAxisLabel, sizeof(dampAxisLabel), Tr(lang, "Velocidad (%s)", "Velocity (%s)"),
                   dampUnit);
     std::snprintf(mapXAxisLabel, sizeof(mapXAxisLabel), "X (%s)", distUnit);
     std::snprintf(mapYAxisLabel, sizeof(mapYAxisLabel), "Y (%s)", distUnit);
 
-    ImGui::Text("Vuelta %d | Tiempo: %s | Distancia: %.0f %s | Muestras: "
-                "%zu (Decimadas: %zu)",
+    ImGui::Text(Tr(lang,
+                   "Vuelta %d | Tiempo: %s | Distancia: %.0f %s | Muestras: %zu (Decimadas: %zu)",
+                   "Lap %d | Time: %s | Distance: %.0f %s | Samples: %zu (Decimated: %zu)"),
                 lap_->lapNumber, FormatLapTimeMmSsMs(lap_->lapTimeSeconds).c_str(),
                 DistMetersToDisplay(lap_->trackLengthMeters, unitSystem_),
                 distUnit, lap_->size(), decDist_.size());
     RenderSectionHelpButton("workbench_overview");
     ImGui::SameLine();
-    if (ImGui::SmallButton("Reset Zoom")) {
+    if (ImGui::SmallButton(Tr(lang, "Reset Zoom", "Reset Zoom"))) {
       ResetZoom();
     }
     if (cursorDistM_ >= 0.0) {
@@ -396,7 +405,10 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
     };
 
     // 1. Synchronized Speed & Delta Time
-    ImGui::Text("1. Velocidad (%s) vs Referencia y Delta Time (s)", speedUnit);
+    ImGui::Text(Tr(lang,
+                   "1. Velocidad (%s) vs Referencia y Delta Time (s)",
+                   "1. Speed (%s) vs Reference & Delta Time (s)"),
+                speedUnit);
     RenderGlossaryHelpButton("delta_speed");
     if (ImPlot::BeginPlot("##SpeedAndDelta", ImVec2(-1.0f, hSpeed),
                           ImPlotFlags_NoTitle)) {
@@ -412,12 +424,12 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
 
       ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
       if (!decGhostX_.empty() && ghost_ && ghost_->HasActiveGhost()) {
-        ImPlot::PlotLine("Referencia", decGhostX_.data(), decGhostSpeed_.data(),
+        ImPlot::PlotLine(Tr(lang, "Referencia", "Reference"), decGhostX_.data(), decGhostSpeed_.data(),
                          static_cast<int>(decGhostX_.size()),
                          lineSpec(ImVec4(0.95f, 0.95f, 0.95f, 0.60f), 1.5f));
       }
       if (!decDist_.empty()) {
-        ImPlot::PlotLine("Velocidad", decDist_.data(), decSpeed_.data(),
+        ImPlot::PlotLine(Tr(lang, "Velocidad", "Speed"), decDist_.data(), decSpeed_.data(),
                          static_cast<int>(decDist_.size()),
                          lineSpec(ImVec4(0.20f, 0.82f, 1.0f, 1.0f), 2.0f));
       }
@@ -445,8 +457,9 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
       }
 
       // 2. Synchronized Pedals & ABS Intervention
-      ImGui::TextUnformatted(
-          "2. Pedales (Acelerador / Freno) e Intervencion ABS");
+      ImGui::TextUnformatted(Tr(lang,
+                                "2. Pedales (Acelerador / Freno) e Intervencion ABS",
+                                "2. Pedals (Throttle / Brake) & ABS Intervention"));
       RenderGlossaryHelpButton("pedals_abs");
       if (ImPlot::BeginPlot("##PedalsAndAbs", ImVec2(-1.0f, hPedal),
                             ImPlotFlags_NoTitle)) {
@@ -457,17 +470,17 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
         ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
 
         if (!decAbsX_.empty()) {
-          ImPlot::PlotShaded("ABS Activo", decAbsX_.data(), decAbs_.data(),
+          ImPlot::PlotShaded(Tr(lang, "ABS Activo", "ABS Active"), decAbsX_.data(), decAbs_.data(),
                              static_cast<int>(decAbsX_.size()), 0.0,
                              fillSpec(ImVec4(1.0f, 0.80f, 0.0f, 0.30f)));
         }
         if (!decPedalX_.empty()) {
-          ImPlot::PlotLine("Acelerador", decPedalX_.data(), decThrottle_.data(),
+          ImPlot::PlotLine(Tr(lang, "Acelerador", "Throttle"), decPedalX_.data(), decThrottle_.data(),
                            static_cast<int>(decPedalX_.size()),
                            lineSpec(ImVec4(0.15f, 0.92f, 0.30f, 1.0f), 1.9f));
         }
         if (!decBrakeX_.empty()) {
-          ImPlot::PlotLine("Freno", decBrakeX_.data(), decBrake_.data(),
+          ImPlot::PlotLine(Tr(lang, "Freno", "Brake"), decBrakeX_.data(), decBrake_.data(),
                            static_cast<int>(decBrakeX_.size()),
                            lineSpec(ImVec4(0.95f, 0.18f, 0.18f, 1.0f), 1.9f));
         }
@@ -488,13 +501,14 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
         }
 
         // 3. Synchronized Steering & Yaw Rate
-        ImGui::TextUnformatted(
-            "3. Angulo de Direccion (deg) y Yaw Rate (rad/s)");
+        ImGui::TextUnformatted(Tr(lang,
+                                  "3. Angulo de Direccion (deg) y Yaw Rate (rad/s)",
+                                  "3. Steering Angle (deg) & Yaw Rate (rad/s)"));
         RenderGlossaryHelpButton("steering_yaw");
         if (ImPlot::BeginPlot("##SteerAndYaw", ImVec2(-1.0f, hSteer),
                               ImPlotFlags_NoTitle)) {
           ImPlot::SetupAxis(ImAxis_X1, distAxisLabel);
-          ImPlot::SetupAxis(ImAxis_Y1, "Volante (deg)");
+          ImPlot::SetupAxis(ImAxis_Y1, Tr(lang, "Volante (deg)", "Steering (deg)"));
           ImPlot::SetupAxis(ImAxis_Y2, "Yaw (rad/s)", ImPlotAxisFlags_Opposite);
           ImPlot::SetupAxisLimits(ImAxis_X1, xMin_, xMax_, axisCond);
           ImPlot::SetupAxisLimits(ImAxis_Y1, -90.0, 90.0, ImPlotCond_Once);
@@ -503,7 +517,7 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
 
           ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
           if (!decSteerX_.empty()) {
-            ImPlot::PlotLine("Volante", decSteerX_.data(), decSteer_.data(),
+            ImPlot::PlotLine(Tr(lang, "Volante", "Steering"), decSteerX_.data(), decSteer_.data(),
                              static_cast<int>(decSteerX_.size()),
                              lineSpec(ImVec4(0.45f, 0.78f, 1.0f, 1.0f), 1.7f));
           }
@@ -532,7 +546,9 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
           }
 
           // 4. Front Bumpstop Engagement Channel
-          ImGui::Text("4. Canal Matematico: Contacto con Topes Delanteros (%s)",
+          ImGui::Text(Tr(lang,
+                         "4. Canal Matematico: Contacto con Topes Delanteros (%s)",
+                         "4. Math Channel: Front Bumpstop Contact (%s)"),
                       fineUnit);
           RenderGlossaryHelpButton("bumpstop");
           if (ImPlot::BeginPlot("##Bumpstop", ImVec2(-1.0f, hBump),
@@ -547,7 +563,7 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
             ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
 
             const double zeroLine = 0.0;
-        ImPlot::PlotInfLines("Umbral 0", &zeroLine, 1,
+        ImPlot::PlotInfLines(Tr(lang, "Umbral 0", "Threshold 0"), &zeroLine, 1,
                              lineSpec(ImVec4(0.9f, 0.9f, 0.9f, 0.4f), 1.0f, ImPlotInfLinesFlags_Horizontal));
 
         if (!decBumpX_.empty()) {
@@ -594,20 +610,20 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
     }
 
     // 5A. G-G Diagram
-    ImGui::TextUnformatted("Circulo de Friccion (G-G)");
+    ImGui::TextUnformatted(Tr(lang, "Circulo de Friccion (G-G)", "Friction Circle (G-G)"));
     RenderGlossaryHelpButton("friction_circle");
     if (ImPlot::BeginPlot("##GGCircle", ImVec2(-1.0f, lowerPlotH), ImPlotFlags_Equal | ImPlotFlags_NoTitle)) {
               ImPlot::SetupAxes("Lat G", "Long G");
               ImPlot::SetupAxesLimits(-1.6, 1.6, -1.6, 1.6, ImPlotCond_Once);
               if (!ggEnvelopeX_.empty()) {
                 ImPlot::PlotLine(
-                    "Limite G", ggEnvelopeX_.data(), ggEnvelopeY_.data(),
+                    Tr(lang, "Limite G", "G Limit"), ggEnvelopeX_.data(), ggEnvelopeY_.data(),
                     static_cast<int>(ggEnvelopeX_.size()),
                     lineSpec(ImVec4(0.6f, 0.6f, 0.6f, 0.45f), 1.2f));
               }
               if (!ggLat_.empty()) {
                 ImPlot::PlotScatter(
-                    "Muestras", ggLat_.data(), ggLong_.data(),
+                    Tr(lang, "Muestras", "Samples"), ggLat_.data(), ggLong_.data(),
                     static_cast<int>(ggLat_.size()),
                     markerSpec(ImPlotMarker_Circle, 2.2f,
                                ImVec4(0.2f, 0.85f, 1.0f, 0.65f)));
@@ -623,7 +639,7 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
     }
 
     // 5B. Damper Velocity Histograms
-    ImGui::TextUnformatted("Histograma Amortiguadores");
+    ImGui::TextUnformatted(Tr(lang, "Histograma Amortiguadores", "Damper Velocity Histogram"));
     RenderGlossaryHelpButton("damper_histogram");
               if (math_ && damperBinCenters_.size() == kDamperHistogramBins) {
                 const auto &flHist = math_->damperHistograms[0];
@@ -631,7 +647,7 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
                 if (ImPlot::BeginPlot("##DamperHist",
                                       ImVec2(-1.0f, lowerPlotH - 22.0f),
                                       ImPlotFlags_NoTitle)) {
-                  ImPlot::SetupAxes(dampAxisLabel, "% Tiempo");
+                  ImPlot::SetupAxes(dampAxisLabel, Tr(lang, "% Tiempo", "% Time"));
                   const double histLim = (unitSystem_ == UnitSystem::Metric)
                                              ? 150.0
                                              : (150.0 / 25.4);
@@ -644,18 +660,20 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
                                           ImPlotCond_Always);
                   const double lowBounds[2] = {-lowBound, lowBound};
                   ImPlot::PlotInfLines(
-                      "Baja Vel", lowBounds, 2,
+                      Tr(lang, "Baja Vel", "Low Speed"), lowBounds, 2,
                       lineSpec(ImVec4(1.0f, 0.85f, 0.25f, 0.6f), 1.0f));
 
-            ImPlot::PlotBars("Delantero Izq", damperBinCenters_.data(), flHist.pctTime.data(),
+            ImPlot::PlotBars(Tr(lang, "Delantero Izq", "Front Left"), damperBinCenters_.data(), flHist.pctTime.data(),
                              static_cast<int>(kDamperHistogramBins), barWidth,
                              fillSpec(ImVec4(0.2f, 0.75f, 1.0f, 0.7f)));
-            ImPlot::PlotLine("Trasero Izq", damperBinCenters_.data(), rlHist.pctTime.data(),
+            ImPlot::PlotLine(Tr(lang, "Trasero Izq", "Rear Left"), damperBinCenters_.data(), rlHist.pctTime.data(),
                              static_cast<int>(kDamperHistogramBins),
                              lineSpec(ImVec4(1.0f, 0.55f, 0.2f, 0.9f), 1.5f));
             ImPlot::EndPlot();
                 }
-                ImGui::Text("Simetria Baja Vel: FL %.1f%% | RL %.1f%%",
+                ImGui::Text(Tr(lang,
+                               "Simetria Baja Vel: FL %.1f%% | RL %.1f%%",
+                               "Low-Speed Symmetry: FL %.1f%% | RL %.1f%%"),
                             flHist.lowSpeedAsymmetryRatio * 100.0f,
                             rlHist.lowSpeedAsymmetryRatio * 100.0f);
               }
@@ -668,27 +686,27 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
               }
 
               // 5C. 2D Track Map
-              ImGui::TextUnformatted("Mapa 2D del Circuito");
+              ImGui::TextUnformatted(Tr(lang, "Mapa 2D del Circuito", "2D Track Map"));
               RenderGlossaryHelpButton("track_map");
                 if (math_ && !trackOutlineX_.empty()) {
                   if (ImPlot::BeginPlot(
                           "##TrackMap2D", ImVec2(-1.0f, lowerPlotH),
                           ImPlotFlags_Equal | ImPlotFlags_NoTitle)) {
             ImPlot::SetupAxes(mapXAxisLabel, mapYAxisLabel);
-            ImPlot::PlotLine("Circuito", trackOutlineX_.data(), trackOutlineY_.data(),
+            ImPlot::PlotLine(Tr(lang, "Circuito", "Track"), trackOutlineX_.data(), trackOutlineY_.data(),
                              static_cast<int>(trackOutlineX_.size()),
                              lineSpec(ImVec4(0.55f, 0.62f, 0.72f, 0.65f), 2.0f));
 
             if (!mapGainX_.empty()) {
                       ImPlot::PlotScatter(
-                          "Gana", mapGainX_.data(), mapGainY_.data(),
+                          Tr(lang, "Gana", "Gain"), mapGainX_.data(), mapGainY_.data(),
                           static_cast<int>(mapGainX_.size()),
                           markerSpec(ImPlotMarker_Circle, 2.5f,
                                      ImVec4(0.2f, 0.9f, 0.35f, 0.8f)));
             }
             if (!mapLossX_.empty()) {
                       ImPlot::PlotScatter(
-                          "Pierde", mapLossX_.data(), mapLossY_.data(),
+                          Tr(lang, "Pierde", "Loss"), mapLossX_.data(), mapLossY_.data(),
                           static_cast<int>(mapLossX_.size()),
                           markerSpec(ImPlotMarker_Circle, 2.5f,
                                      ImVec4(0.95f, 0.25f, 0.25f, 0.8f)));
@@ -713,6 +731,123 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
                 if (lowerCols == 3) {
                   ImGui::Columns(1);
                 }
+
+                // 6. P2 Corner-by-Corner Breakdown Table (click any corner to zoom all ImPlot charts)
+                if (!corners_.empty()) {
+                  ImGui::Spacing();
+                  ImGui::Separator();
+                  char hdrBuf[128]{};
+                  std::snprintf(hdrBuf, sizeof(hdrBuf),
+                                Tr(lang,
+                                   "Analisis Curva por Curva (%zu curvas detectadas - clic en Zoom para inspeccionar)###CornerBreakdownHdr",
+                                   "Corner-by-Corner Breakdown (%zu corners detected - click Zoom to inspect)###CornerBreakdownHdr"),
+                                corners_.size());
+                  if (ImGui::CollapsingHeader(hdrBuf, ImGuiTreeNodeFlags_DefaultOpen)) {
+                    const ImGuiTableFlags tFlags =
+                        ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                        ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollY;
+                    const float tblH = std::min(240.0f, 32.0f + static_cast<float>(corners_.size()) * 24.0f);
+                    if (ImGui::BeginTable("CornerBreakdownTable", 8, tFlags, ImVec2(0.0f, tblH))) {
+                      ImGui::TableSetupScrollFreeze(0, 1);
+                      ImGui::TableSetupColumn(Tr(lang, "Curva", "Corner"), ImGuiTableColumnFlags_WidthStretch, 0.70f);
+                      ImGui::TableSetupColumn(Tr(lang, "Vertice", "Apex"), ImGuiTableColumnFlags_WidthStretch, 0.65f);
+                      ImGui::TableSetupColumn(Tr(lang, "Delta (s)", "Delta (s)"), ImGuiTableColumnFlags_WidthStretch, 0.75f);
+                      ImGui::TableSetupColumn(Tr(lang, "Vel. Min (Delta)", "Min Speed (Delta)"), ImGuiTableColumnFlags_WidthStretch, 1.15f);
+                      ImGui::TableSetupColumn(Tr(lang, "Frenada (Delta)", "Brake Pt (Delta)"), ImGuiTableColumnFlags_WidthStretch, 0.90f);
+                      ImGui::TableSetupColumn(Tr(lang, "Freno / ABS", "Brake / ABS"), ImGuiTableColumnFlags_WidthStretch, 0.95f);
+                      ImGui::TableSetupColumn(Tr(lang, "Balance (K_US)", "Balance (K_US)"), ImGuiTableColumnFlags_WidthStretch, 0.90f);
+                      ImGui::TableSetupColumn(Tr(lang, "Ver", "Inspect"), ImGuiTableColumnFlags_WidthStretch, 0.55f);
+                      ImGui::TableHeadersRow();
+
+                      for (std::size_t ci = 0; ci < corners_.size(); ++ci) {
+                        const auto& c = corners_[ci];
+                        ImGui::TableNextRow();
+                        ImGui::PushID(static_cast<int>(ci));
+
+                        // Col 0: Corner # + direction
+                        ImGui::TableNextColumn();
+                        ImGui::Text("T%d (%s)", c.cornerNumber,
+                                    c.isRightTurn ? Tr(lang, "Der", "R") : Tr(lang, "Izq", "L"));
+
+                        // Col 1: Apex distance
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.0f %s", DistMetersToDisplay(c.apexDistMeters, unitSystem_),
+                                    DistanceUnitLabel(unitSystem_));
+
+                        // Col 2: Sector time delta
+                        ImGui::TableNextColumn();
+                        if (c.hasReference) {
+                          const ImVec4 dCol = (c.sectorTimeDeltaSec > 0.05f)
+                                                  ? ImVec4(1.0f, 0.42f, 0.36f, 1.0f)
+                                                  : (c.sectorTimeDeltaSec < -0.05f
+                                                         ? ImVec4(0.32f, 0.92f, 0.52f, 1.0f)
+                                                         : ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+                          ImGui::TextColored(dCol, "%+.2f s", c.sectorTimeDeltaSec);
+                        } else {
+                          ImGui::TextDisabled("--");
+                        }
+
+                        // Col 3: Apex Min Speed + Delta vs Ref
+                        ImGui::TableNextColumn();
+                        const float minDisp = SpeedKmhToDisplay(c.minApexSpeedKmh, unitSystem_);
+                        if (c.hasReference) {
+                          const float spdDeltaDisp = SpeedKmhToDisplay(c.apexSpeedDeltaKmh, unitSystem_);
+                          const ImVec4 sCol = (c.apexSpeedDeltaKmh < -2.5f)
+                                                  ? ImVec4(1.0f, 0.48f, 0.36f, 1.0f)
+                                                  : (c.apexSpeedDeltaKmh > 2.5f
+                                                         ? ImVec4(0.32f, 0.92f, 0.52f, 1.0f)
+                                                         : ImVec4(0.85f, 0.88f, 0.92f, 1.0f));
+                          ImGui::TextColored(sCol, "%.0f %s (%+.1f)", minDisp, SpeedUnitLabel(unitSystem_), spdDeltaDisp);
+                        } else {
+                          ImGui::Text("%.0f %s", minDisp, SpeedUnitLabel(unitSystem_));
+                        }
+
+                        // Col 4: Brake point delta vs Ref
+                        ImGui::TableNextColumn();
+                        if (c.hasBrakePointDelta) {
+                          const float bDisp = DistMetersToDisplay(c.brakePointDeltaM, unitSystem_);
+                          ImGui::Text("%+.0f %s", bDisp, DistanceUnitLabel(unitSystem_));
+                        } else {
+                          ImGui::TextDisabled("--");
+                        }
+
+                        // Col 5: Peak Brake / ABS Cut
+                        ImGui::TableNextColumn();
+                        if (c.peakBrakePct > 5.0f) {
+                          const ImVec4 aCol = (c.peakAbsCutPct > 30.0f)
+                                                  ? ImVec4(1.0f, 0.65f, 0.25f, 1.0f)
+                                                  : ImVec4(0.85f, 0.88f, 0.92f, 1.0f);
+                          ImGui::TextColored(aCol, "%.0f%% / %.0f%%", c.peakBrakePct, c.peakAbsCutPct);
+                        } else {
+                          ImGui::TextDisabled(Tr(lang, "Sin freno", "No brake"));
+                        }
+
+                        // Col 6: Understeer / Oversteer Gradient
+                        ImGui::TableNextColumn();
+                        const ImVec4 uCol = (c.meanUndersteerDeg > 2.0f)
+                                                ? ImVec4(1.0f, 0.74f, 0.28f, 1.0f)
+                                                : (c.meanUndersteerDeg < -1.0f
+                                                       ? ImVec4(0.38f, 0.78f, 1.0f, 1.0f)
+                                                       : ImVec4(0.35f, 0.90f, 0.55f, 1.0f));
+                        const char* uTag = (c.meanUndersteerDeg > 2.0f) ? "US"
+                                           : (c.meanUndersteerDeg < -1.0f ? "OS" : "OK");
+                        ImGui::TextColored(uCol, "%+.1f deg (%s)", c.meanUndersteerDeg, uTag);
+
+                        // Col 7: Zoom button
+                        ImGui::TableNextColumn();
+                        if (ImGui::SmallButton(Tr(lang, "Zoom", "Zoom"))) {
+                          FocusDistanceRange(std::max(0.0f, c.startDistMeters - 30.0f),
+                                             c.endDistMeters + 40.0f,
+                                             c.apexDistMeters);
+                        }
+
+                        ImGui::PopID();
+                      }
+                      ImGui::EndTable();
+                    }
+                  }
+                }
+
                 ImGui::End();
               }
 

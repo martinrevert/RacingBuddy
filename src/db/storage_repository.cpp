@@ -5,6 +5,7 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -59,6 +60,21 @@ CREATE TABLE IF NOT EXISTS setup_profiles (
     notes TEXT,
     FOREIGN KEY(track_id) REFERENCES tracks(track_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS tire_calibrations (
+    track_id INTEGER PRIMARY KEY,
+    target_hot_psi_front REAL NOT NULL,
+    target_hot_psi_rear REAL NOT NULL,
+    opt_temp_min_c REAL NOT NULL,
+    opt_temp_peak_c REAL NOT NULL,
+    opt_temp_max_c REAL NOT NULL,
+    measured_opt_beta_deg REAL DEFAULT 0.0,
+    measured_peak_comb_g REAL DEFAULT 0.0,
+    track_temp_ref_c REAL DEFAULT 25.0,
+    runs_analyzed INTEGER DEFAULT 0,
+    notes TEXT,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 )SQL";
 
 [[nodiscard]] std::string ColumnText(sqlite3_stmt* stmt, int col) {
@@ -97,6 +113,7 @@ Result<void> StorageRepository::Initialize(const std::filesystem::path& dbPath,
     if (!migRes) {
         RB_LOG_CRITICAL("SQLite schema migrations failed for '{}'", pathUtf8);
     } else {
+        PurgeCorruptGhostLaps();
         RB_LOG_INFO("SQLite3 WAL repository ready at '{}'", pathUtf8);
     }
     return migRes;
@@ -270,11 +287,102 @@ Result<std::vector<GhostSample>> StorageRepository::DecompressGhostSamples(const
     return samples;
 }
 
+namespace {
+
+bool IsValidStoredGhostRecord(float lapTimeSeconds,
+                              const std::vector<GhostSample>& samples,
+                              float trackLengthMeters) noexcept {
+    if (samples.size() < 2 || !std::isfinite(lapTimeSeconds) || lapTimeSeconds < 12.0f) {
+        return false;
+    }
+    if (trackLengthMeters > 100.0f) {
+        const float avgSpeedMs = trackLengthMeters / lapTimeSeconds;
+        if (!std::isfinite(avgSpeedMs) || avgSpeedMs > 80.0f) {
+            return false;
+        }
+    }
+    float minPct = 1.0f;
+    float maxPct = 0.0f;
+    float minElapsed = samples.front().elapsedTimeSec;
+    float maxElapsed = samples.back().elapsedTimeSec;
+    for (const auto& s : samples) {
+        if (!std::isfinite(s.lapDistPct) || !std::isfinite(s.elapsedTimeSec)) {
+            return false;
+        }
+        minPct = std::min(minPct, s.lapDistPct);
+        maxPct = std::max(maxPct, s.lapDistPct);
+        minElapsed = std::min(minElapsed, s.elapsedTimeSec);
+        maxElapsed = std::max(maxElapsed, s.elapsedTimeSec);
+    }
+    if ((maxPct - minPct) < 0.85f) {
+        return false;
+    }
+    if (minElapsed > 5.0f || maxElapsed < 0.70f * lapTimeSeconds || maxElapsed > lapTimeSeconds + 3.0f) {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+void StorageRepository::PurgeCorruptGhostLaps() const {
+    if (!db_) return;
+    const char* selectSql = R"SQL(
+        SELECT g.ghost_id, g.lap_time_seconds, g.telemetry_blob, COALESCE(t.track_length_meters, 0.0)
+        FROM ghost_laps g
+        LEFT JOIN tracks t ON t.track_id = g.track_id;
+    )SQL";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, selectSql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return;
+    }
+
+    std::vector<int64_t> badIds;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const int64_t ghostId = sqlite3_column_int64(stmt, 0);
+        const float lapTime = static_cast<float>(sqlite3_column_double(stmt, 1));
+        const void* blobPtr = sqlite3_column_blob(stmt, 2);
+        const int blobSize = sqlite3_column_bytes(stmt, 2);
+        const float trackLen = static_cast<float>(sqlite3_column_double(stmt, 3));
+        auto samplesRes = DecompressGhostSamples(blobPtr, static_cast<std::size_t>(std::max(0, blobSize)));
+        if (!samplesRes || !IsValidStoredGhostRecord(lapTime, samplesRes.value(), trackLen)) {
+            badIds.push_back(ghostId);
+        }
+    }
+    sqlite3_finalize(stmt);
+
+    if (badIds.empty()) return;
+
+    sqlite3_stmt* delStmt = nullptr;
+    if (sqlite3_prepare_v2(db_, "DELETE FROM ghost_laps WHERE ghost_id = ?1;", -1, &delStmt, nullptr) == SQLITE_OK) {
+        (void)ExecuteSql("BEGIN IMMEDIATE TRANSACTION;");
+        for (int64_t id : badIds) {
+            sqlite3_reset(delStmt);
+            sqlite3_clear_bindings(delStmt);
+            sqlite3_bind_int64(delStmt, 1, id);
+            sqlite3_step(delStmt);
+        }
+        (void)ExecuteSql("COMMIT;");
+        sqlite3_finalize(delStmt);
+        RB_LOG_WARN("Purged {} corrupt/invalid historical ghost_laps rows from SQLite", badIds.size());
+    }
+}
+
 Result<int64_t> StorageRepository::SaveGhostLap(int64_t trackId,
                                                 float lapTimeSeconds,
                                                 bool isSessionBest,
                                                 const std::vector<GhostSample>& samples) {
     if (!db_ || lapTimeSeconds <= 0.0f || samples.empty()) {
+        return ErrorCode::InvalidArgument;
+    }
+
+    float trackLenMeters = 0.0f;
+    if (auto tRes = GetTrack(trackId); tRes.has_value() && tRes.value().has_value()) {
+        trackLenMeters = tRes.value()->trackLengthMeters;
+    }
+    if (!IsValidStoredGhostRecord(lapTimeSeconds, samples, trackLenMeters)) {
+        RB_LOG_WARN("Refused to persist invalid/partial ghost lap (track={}, t={:.3f}s, samples={})",
+                    trackId, lapTimeSeconds, samples.size());
         return ErrorCode::InvalidArgument;
     }
 
@@ -317,11 +425,12 @@ Result<int64_t> StorageRepository::SaveGhostLap(int64_t trackId,
 Result<std::optional<StoredGhostRecord>> StorageRepository::LoadBestGhostForTrack(int64_t trackId) const {
     if (!db_) return ErrorCode::DatabaseError;
     const char* sql = R"SQL(
-        SELECT ghost_id, track_id, lap_time_seconds, created_at, is_session_best, telemetry_blob
-        FROM ghost_laps
-        WHERE track_id = ?1
-        ORDER BY lap_time_seconds ASC
-        LIMIT 1;
+        SELECT g.ghost_id, g.track_id, g.lap_time_seconds, g.created_at, g.is_session_best, g.telemetry_blob,
+               COALESCE(t.track_length_meters, 0.0)
+        FROM ghost_laps g
+        LEFT JOIN tracks t ON t.track_id = g.track_id
+        WHERE g.track_id = ?1
+        ORDER BY g.lap_time_seconds ASC;
     )SQL";
 
     sqlite3_stmt* stmt = nullptr;
@@ -331,8 +440,8 @@ Result<std::optional<StoredGhostRecord>> StorageRepository::LoadBestGhostForTrac
     sqlite3_bind_int64(stmt, 1, trackId);
 
     std::optional<StoredGhostRecord> out;
-    const int rc = sqlite3_step(stmt);
-    if (rc == SQLITE_ROW) {
+    int stepRc = SQLITE_OK;
+    while ((stepRc = sqlite3_step(stmt)) == SQLITE_ROW) {
         StoredGhostRecord rec;
         rec.ghostId = sqlite3_column_int64(stmt, 0);
         rec.trackId = sqlite3_column_int64(stmt, 1);
@@ -342,14 +451,15 @@ Result<std::optional<StoredGhostRecord>> StorageRepository::LoadBestGhostForTrac
 
         const void* blobPtr = sqlite3_column_blob(stmt, 5);
         const int blobSize = sqlite3_column_bytes(stmt, 5);
+        const float trackLen = static_cast<float>(sqlite3_column_double(stmt, 6));
         auto samplesRes = DecompressGhostSamples(blobPtr, static_cast<std::size_t>(std::max(0, blobSize)));
-        if (!samplesRes) {
-            sqlite3_finalize(stmt);
-            return samplesRes.error();
+        if (samplesRes && IsValidStoredGhostRecord(rec.lapTimeSeconds, samplesRes.value(), trackLen)) {
+            rec.samples = std::move(samplesRes.value());
+            out = std::move(rec);
+            break;
         }
-        rec.samples = std::move(samplesRes.value());
-        out = std::move(rec);
-    } else if (rc != SQLITE_DONE) {
+    }
+    if (stepRc != SQLITE_ROW && stepRc != SQLITE_DONE) {
         sqlite3_finalize(stmt);
         return ErrorCode::DatabaseError;
     }
@@ -361,10 +471,12 @@ Result<std::optional<StoredGhostRecord>> StorageRepository::LoadBestGhostForTrac
 Result<std::vector<StoredGhostRecord>> StorageRepository::ListGhostsForTrack(int64_t trackId) const {
     if (!db_) return ErrorCode::DatabaseError;
     const char* sql = R"SQL(
-        SELECT ghost_id, track_id, lap_time_seconds, created_at, is_session_best, telemetry_blob
-        FROM ghost_laps
-        WHERE track_id = ?1
-        ORDER BY lap_time_seconds ASC;
+        SELECT g.ghost_id, g.track_id, g.lap_time_seconds, g.created_at, g.is_session_best, g.telemetry_blob,
+               COALESCE(t.track_length_meters, 0.0)
+        FROM ghost_laps g
+        LEFT JOIN tracks t ON t.track_id = g.track_id
+        WHERE g.track_id = ?1
+        ORDER BY g.lap_time_seconds ASC;
     )SQL";
 
     sqlite3_stmt* stmt = nullptr;
@@ -384,11 +496,12 @@ Result<std::vector<StoredGhostRecord>> StorageRepository::ListGhostsForTrack(int
 
         const void* blobPtr = sqlite3_column_blob(stmt, 5);
         const int blobSize = sqlite3_column_bytes(stmt, 5);
+        const float trackLen = static_cast<float>(sqlite3_column_double(stmt, 6));
         auto samplesRes = DecompressGhostSamples(blobPtr, static_cast<std::size_t>(std::max(0, blobSize)));
-        if (samplesRes.has_value()) {
+        if (samplesRes.has_value() && IsValidStoredGhostRecord(rec.lapTimeSeconds, samplesRes.value(), trackLen)) {
             rec.samples = std::move(samplesRes.value());
+            list.push_back(std::move(rec));
         }
-        list.push_back(std::move(rec));
     }
     sqlite3_finalize(stmt);
     return list;
@@ -502,6 +615,110 @@ Result<std::vector<StoredSetupProfile>> StorageRepository::ListSetupProfilesForT
     }
     sqlite3_finalize(stmt);
     return list;
+}
+
+Result<void> StorageRepository::SaveTireCalibration(const TireCalibrationProfile& profile) {
+    if (!db_) return ErrorCode::DatabaseError;
+    const char* sql = R"SQL(
+        INSERT INTO tire_calibrations (
+            track_id, target_hot_psi_front, target_hot_psi_rear,
+            opt_temp_min_c, opt_temp_peak_c, opt_temp_max_c,
+            measured_opt_beta_deg, measured_peak_comb_g, track_temp_ref_c,
+            runs_analyzed, notes, updated_at
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, CURRENT_TIMESTAMP)
+        ON CONFLICT(track_id) DO UPDATE SET
+            target_hot_psi_front = excluded.target_hot_psi_front,
+            target_hot_psi_rear = excluded.target_hot_psi_rear,
+            opt_temp_min_c = excluded.opt_temp_min_c,
+            opt_temp_peak_c = excluded.opt_temp_peak_c,
+            opt_temp_max_c = excluded.opt_temp_max_c,
+            measured_opt_beta_deg = excluded.measured_opt_beta_deg,
+            measured_peak_comb_g = excluded.measured_peak_comb_g,
+            track_temp_ref_c = excluded.track_temp_ref_c,
+            runs_analyzed = excluded.runs_analyzed,
+            notes = excluded.notes,
+            updated_at = CURRENT_TIMESTAMP;
+    )SQL";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return ErrorCode::DatabaseError;
+    }
+
+    sqlite3_bind_int64(stmt, 1, profile.trackId);
+    sqlite3_bind_double(stmt, 2, static_cast<double>(profile.targetHotPsiFront));
+    sqlite3_bind_double(stmt, 3, static_cast<double>(profile.targetHotPsiRear));
+    sqlite3_bind_double(stmt, 4, static_cast<double>(profile.optimalTempMinC));
+    sqlite3_bind_double(stmt, 5, static_cast<double>(profile.optimalTempPeakC));
+    sqlite3_bind_double(stmt, 6, static_cast<double>(profile.optimalTempMaxC));
+    sqlite3_bind_double(stmt, 7, static_cast<double>(profile.measuredOptimalBetaDeg));
+    sqlite3_bind_double(stmt, 8, static_cast<double>(profile.measuredPeakCombinedG));
+    sqlite3_bind_double(stmt, 9, static_cast<double>(profile.trackTempRefC));
+    sqlite3_bind_int(stmt, 10, profile.runsAnalyzed);
+    sqlite3_bind_text(stmt, 11, profile.notes.c_str(), -1, SQLITE_TRANSIENT);
+
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return (rc == SQLITE_DONE) ? Result<void>::Ok() : Result<void>(ErrorCode::DatabaseError);
+}
+
+Result<std::optional<TireCalibrationProfile>> StorageRepository::LoadTireCalibration(int64_t trackId) const {
+    if (!db_) return ErrorCode::DatabaseError;
+    // Prefer exact track_id override; fall back to global GR86 calibration (track_id = 0)
+    const char* sql = R"SQL(
+        SELECT track_id, target_hot_psi_front, target_hot_psi_rear,
+               opt_temp_min_c, opt_temp_peak_c, opt_temp_max_c,
+               measured_opt_beta_deg, measured_peak_comb_g, track_temp_ref_c,
+               runs_analyzed, notes, updated_at
+        FROM tire_calibrations
+        WHERE track_id = ?1 OR track_id = 0
+        ORDER BY CASE WHEN track_id = ?1 THEN 0 ELSE 1 END ASC
+        LIMIT 1;
+    )SQL";
+
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return ErrorCode::DatabaseError;
+    }
+    sqlite3_bind_int64(stmt, 1, trackId);
+
+    std::optional<TireCalibrationProfile> result;
+    const int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        TireCalibrationProfile p{};
+        p.trackId = sqlite3_column_int64(stmt, 0);
+        p.targetHotPsiFront = static_cast<float>(sqlite3_column_double(stmt, 1));
+        p.targetHotPsiRear = static_cast<float>(sqlite3_column_double(stmt, 2));
+        p.optimalTempMinC = static_cast<float>(sqlite3_column_double(stmt, 3));
+        p.optimalTempPeakC = static_cast<float>(sqlite3_column_double(stmt, 4));
+        p.optimalTempMaxC = static_cast<float>(sqlite3_column_double(stmt, 5));
+        p.measuredOptimalBetaDeg = static_cast<float>(sqlite3_column_double(stmt, 6));
+        p.measuredPeakCombinedG = static_cast<float>(sqlite3_column_double(stmt, 7));
+        p.trackTempRefC = static_cast<float>(sqlite3_column_double(stmt, 8));
+        p.runsAnalyzed = sqlite3_column_int(stmt, 9);
+        p.notes = ColumnText(stmt, 10);
+        p.updatedAt = ColumnText(stmt, 11);
+        p.isCalibrated = true;
+        result = std::move(p);
+    } else if (rc != SQLITE_DONE) {
+        sqlite3_finalize(stmt);
+        return ErrorCode::DatabaseError;
+    }
+    sqlite3_finalize(stmt);
+    return result;
+}
+
+Result<void> StorageRepository::ClearTireCalibration(int64_t trackId) {
+    if (!db_) return ErrorCode::DatabaseError;
+    const char* sql = "DELETE FROM tire_calibrations WHERE track_id = ?1;";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return ErrorCode::DatabaseError;
+    }
+    sqlite3_bind_int64(stmt, 1, trackId);
+    const int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return (rc == SQLITE_DONE) ? Result<void>::Ok() : Result<void>(ErrorCode::DatabaseError);
 }
 
 } // namespace rb

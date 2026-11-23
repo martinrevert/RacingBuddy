@@ -56,6 +56,14 @@ struct IbtFieldMap {
     std::array<std::array<VarField, 3>, 4> tireSurfaceTemp;
     std::array<std::array<VarField, 3>, 4> tireWear;
     std::array<VarField, 4> wheelSpeed;
+    std::array<VarField, 4> rideHeight;
+    VarField splitterRideHeight;
+    VarField brakeAbsCutPct;
+    std::array<VarField, 4> brakeLinePress;
+    VarField steeringWheelTorque;
+    VarField dcAbs;
+    VarField dcTc;
+    bool fuelUseIsKgPerHour = false;
 };
 
 void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
@@ -88,7 +96,12 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
     else if (name == "TrackTempCrew" || name == "TrackTemp") map.trackTemp = field;
     else if (name == "AirTemp") map.airTemp = field;
     else if (name == "FuelLevel") map.fuelLevel = field;
-    else if (name == "FuelUsePerHour") map.fuelUsePerHour = field;
+    else if (name == "FuelUsePerHour") {
+        map.fuelUsePerHour = field;
+        const std::size_t ulen = strnlen(vh.unit, irsdk::kMaxString);
+        const std::string_view unit(vh.unit, ulen);
+        map.fuelUseIsKgPerHour = (unit.find("kg") != std::string_view::npos || unit.find("KG") != std::string_view::npos);
+    }
     else if (name == "BrakeABSactive") map.brakeAbsActive = field;
     else if (name == "IsInPitLane" || name == "OnPitRoad") map.isInPitLane = field;
     else if (name == "IsOnTrack") map.onTrack = field;
@@ -132,6 +145,19 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
     else if (name == "RFspeed") map.wheelSpeed[1] = field;
     else if (name == "LRspeed") map.wheelSpeed[2] = field;
     else if (name == "RRspeed") map.wheelSpeed[3] = field;
+    else if (name == "LFrideHeight") map.rideHeight[0] = field;
+    else if (name == "RFrideHeight") map.rideHeight[1] = field;
+    else if (name == "LRrideHeight") map.rideHeight[2] = field;
+    else if (name == "RRrideHeight") map.rideHeight[3] = field;
+    else if (name == "CFSRrideHeight") map.splitterRideHeight = field;
+    else if (name == "BrakeABScutPct") map.brakeAbsCutPct = field;
+    else if (name == "LFbrakeLinePress") map.brakeLinePress[0] = field;
+    else if (name == "RFbrakeLinePress") map.brakeLinePress[1] = field;
+    else if (name == "LRbrakeLinePress") map.brakeLinePress[2] = field;
+    else if (name == "RRbrakeLinePress") map.brakeLinePress[3] = field;
+    else if (name == "SteeringWheelTorque") map.steeringWheelTorque = field;
+    else if (name == "dcABS") map.dcAbs = field;
+    else if (name == "dcTractionControl") map.dcTc = field;
     else if (name == "LFwearL") map.tireWear[0][0] = field;
     else if (name == "LFwearM") map.tireWear[0][1] = field;
     else if (name == "LFwearR") map.tireWear[0][2] = field;
@@ -308,6 +334,34 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
     constexpr float kGravityMs2 = 9.80665f;
     constexpr float kKpaToPsi = 0.14503774f;
 
+    // Pre-mark per-sample incident / extreme physical impact spikes (~+-1.5s around incidentCount increments
+    // plus non-physical crash G / suspension velocity spikes) so technical labs stay immune to wall hits while keeping the lap!
+    std::vector<uint8_t> impactSpikeMask(samples.size(), 0);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        const auto& s = samples[i];
+        const bool incDelta = (i > 0 && s.incidentCount > samples[i - 1].incidentCount);
+        const float latG = std::fabs(SafeDivide(s.latAccelMs2, kGravityMs2, 0.0f));
+        const float lonG = std::fabs(SafeDivide(s.longAccelMs2, kGravityMs2, 0.0f));
+        float maxShockVelMmS = 0.0f;
+        for (float sv : s.shockVelMs) {
+            maxShockVelMmS = std::max(maxShockVelMmS, std::fabs(sv * kMetersToMm));
+        }
+        const bool extremeCrashTick = !s.isInPitLane && (latG > 2.45f || lonG > 2.45f || maxShockVelMmS > 1750.0f);
+        if (incDelta) {
+            const std::size_t lo = (i > 90) ? (i - 90) : 0;
+            const std::size_t hi = std::min(samples.size(), i + 90);
+            for (std::size_t k = lo; k < hi; ++k) {
+                impactSpikeMask[k] = 1;
+            }
+        } else if (extremeCrashTick) {
+            const std::size_t lo = (i > 20) ? (i - 20) : 0;
+            const std::size_t hi = std::min(samples.size(), i + 20);
+            for (std::size_t k = lo; k < hi; ++k) {
+                impactSpikeMask[k] = 1;
+            }
+        }
+    }
+
     std::size_t startIdx = 0;
 
     auto finalizeLap = [&](std::size_t endExclusive) {
@@ -333,9 +387,13 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         lap.yawRateRadS.reserve(count);
         lap.latAccelG.reserve(count);
         lap.longAccelG.reserve(count);
+        lap.rollDeg.reserve(count);
+        lap.pitchDeg.reserve(count);
+        lap.fuelLevelLiters.reserve(count);
         lap.velocityXMs.reserve(count);
         lap.velocityYMs.reserve(count);
         lap.absActive.reserve(count);
+        lap.sampleFlags.reserve(count);
         lap.flShockDeflMm.reserve(count);
         lap.frShockDeflMm.reserve(count);
         lap.rlShockDeflMm.reserve(count);
@@ -352,21 +410,70 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         }
 
         const double startSessionTime = first.sessionTimeSec;
-        bool touchedPit = first.isInPitLane || last.isInPitLane;
+        const bool hasSessionClock = (last.sessionTimeSec > first.sessionTimeSec + 0.05);
+
+        // Reconstruct true start-of-lap timestamp: iRacing holds LapCurrentLapTime frozen on the
+        // previous lap's total for ~1.2..3.5s after crossing S/F before resetting it.
+        double lapStartSessionTime = startSessionTime;
+        if (hasSessionClock) {
+            const std::size_t scanLimit = std::min(endExclusive, startIdx + static_cast<std::size_t>(360));
+            for (std::size_t k = startIdx + 1; k < scanLimit; ++k) {
+                const float prevCur = samples[k - 1].lapCurrentLapTimeSec;
+                const float cur = samples[k].lapCurrentLapTimeSec;
+                if (cur >= 0.0f && cur < 15.0f && cur < prevCur - 2.0f) {
+                    const double inferredStart = samples[k].sessionTimeSec - static_cast<double>(cur);
+                    if (std::fabs(inferredStart - startSessionTime) < 3.0) {
+                        lapStartSessionTime = inferredStart;
+                    }
+                    break;
+                }
+            }
+        }
+
+        bool startsInPit = first.isInPitLane;
+        bool endsInPit = last.isInPitLane;
         float minPct = 1.0f;
         float maxPct = 0.0f;
 
+        // Fuel consumption integrating monotonic consumption across potential mid-lap refueling jumps
+        float lapFuelBurnL = 0.0f;
+        float minFuelInLap = first.fuelLevelLiters;
+        float maxFuelInLap = first.fuelLevelLiters;
+        float prevFuelForBurn = first.fuelLevelLiters;
+        float peakSpeedKmh = 0.0f;
+
         for (std::size_t i = startIdx; i < endExclusive; ++i) {
             const TelemetrySample& s = samples[i];
-            if (s.isInPitLane) touchedPit = true;
+            if (s.isInPitLane) {
+                if (s.lapDistPct < 0.28f) startsInPit = true;
+                if (s.lapDistPct > 0.65f) endsInPit = true;
+            }
             if (s.hasWheelSpeedChannels) lap.hasWheelSpeedData = true;
             if (s.hasSurfaceTempChannels) lap.hasSurfaceTempData = true;
             minPct = std::min(minPct, s.lapDistPct);
             maxPct = std::max(maxPct, s.lapDistPct);
+            peakSpeedKmh = std::max(peakSpeedKmh, s.speedMs * kMsToKmh);
 
-            const float relTime = s.lapCurrentLapTimeSec > 0.0f
-                                      ? s.lapCurrentLapTimeSec
-                                      : static_cast<float>(s.sessionTimeSec - startSessionTime);
+            const float fL = s.fuelLevelLiters;
+            if (fL > 0.05f && std::isfinite(fL)) {
+                minFuelInLap = std::min(minFuelInLap, fL);
+                maxFuelInLap = std::max(maxFuelInLap, fL);
+                // Normal fuel burn ticks drop slightly; refueling jumps upward sharply (> +0.25 L)
+                if (fL < prevFuelForBurn) {
+                    const float stepDrop = prevFuelForBurn - fL;
+                    if (stepDrop < 0.5f) {
+                        lapFuelBurnL += stepDrop;
+                    }
+                    prevFuelForBurn = fL;
+                } else if (fL > prevFuelForBurn + 0.25f) {
+                    lap.hadRefuel = true;
+                    prevFuelForBurn = fL;
+                }
+            }
+
+            const float relTime = hasSessionClock
+                                      ? std::max(0.0f, static_cast<float>(s.sessionTimeSec - lapStartSessionTime))
+                                      : std::max(0.0f, s.lapCurrentLapTimeSec);
             const float distM = s.lapDistMeters > 0.0f
                                     ? s.lapDistMeters
                                     : s.lapDistPct * lap.trackLengthMeters;
@@ -381,9 +488,18 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
             lap.yawRateRadS.push_back(s.yawRateRadS);
             lap.latAccelG.push_back(SafeDivide(s.latAccelMs2, kGravityMs2, 0.0f));
             lap.longAccelG.push_back(SafeDivide(s.longAccelMs2, kGravityMs2, 0.0f));
+            lap.rollDeg.push_back(s.rollRad * kRadToDeg);
+            lap.pitchDeg.push_back(s.pitchRad * kRadToDeg);
+            lap.fuelLevelLiters.push_back(s.fuelLevelLiters);
             lap.velocityXMs.push_back(s.velocityX);
             lap.velocityYMs.push_back(s.velocityY);
             lap.absActive.push_back(s.brakeAbsActive ? 1.0f : 0.0f);
+
+            uint8_t flg = 0;
+            if (s.isInPitLane) flg |= sample_flag::kInPitLane;
+            if (s.onTrack) flg |= sample_flag::kOnTrack;
+            if (impactSpikeMask[i]) flg |= sample_flag::kImpactOrIncidentSpike;
+            lap.sampleFlags.push_back(flg);
 
             lap.flShockDeflMm.push_back(s.shockDeflM[0] * kMetersToMm);
             lap.frShockDeflMm.push_back(s.shockDeflM[1] * kMetersToMm);
@@ -400,32 +516,98 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
                 lap.tireSurfaceMiddleTempC[c].push_back(s.hasSurfaceTempChannels ? s.tireSurfaceTempC[c][1] : s.tireTempC[c][1]);
                 lap.tireHotPressurePsi[c].push_back(s.tirePressureKpa[c] * kKpaToPsi);
                 lap.wheelSpeedMs[c].push_back(s.hasWheelSpeedChannels ? s.wheelSpeedMs[c] : s.speedMs);
+                lap.rideHeightMm[c].push_back(s.rideHeightM[c] * kMetersToMm);
+                lap.brakeLinePressBar[c].push_back(s.brakeLinePressBar[c]);
             }
+            lap.splitterRideHeightMm.push_back(s.splitterRideHeightM * kMetersToMm);
+            lap.brakeAbsCutPct.push_back(s.brakeAbsCutPct);
+            lap.steeringWheelTorqueNm.push_back(s.steeringWheelTorqueNm);
+            if (s.hasRideHeightChannels) lap.hasRideHeightData = true;
+            if (s.hasBrakeAbsCutChannel) lap.hasBrakeAbsCutData = true;
+            if (s.hasSteeringTorqueChannel) lap.hasSteeringTorqueData = true;
+            if (s.liveAbsDial >= 0) lap.lastLiveAbsDial = s.liveAbsDial;
+            if (s.liveTcDial >= 0) lap.lastLiveTcDial = s.liveTcDial;
         }
 
         lap.incidentCount = std::max(0, last.incidentCount - first.incidentCount);
-        lap.isOutLap = touchedPit || (first.lapDistPct > 0.12f);
         lap.fuelStartLiters = first.fuelLevelLiters;
         lap.fuelEndLiters = last.fuelLevelLiters;
+        if (!lap.hadRefuel && lap.fuelStartLiters >= lap.fuelEndLiters) {
+            lap.fuelBurnedLiters = std::max(lapFuelBurnL, lap.fuelStartLiters - lap.fuelEndLiters);
+        } else {
+            lap.fuelBurnedLiters = lapFuelBurnL;
+        }
         for (std::size_t c = 0; c < 4; ++c) {
-            lap.endTirePressurePsi[c] = last.tirePressureKpa[c] * kKpaToPsi;
+            lap.endTirePressurePsi[c] = (last.tirePressureKpa[c] > 1.0f) ? (last.tirePressureKpa[c] * kKpaToPsi) : 0.0f;
             lap.endTireTempOmiC[c] = last.tireTempC[c];
             lap.endTireWearPct[c] = last.tireWearPct[c];
         }
 
-        // Prefer iRacing's official LapLastLapTime from the first sample of the next lap when available.
+        // iRacing updates LapLastLapTime ~1.2..3.5s after crossing Start/Finish while temporarily holding
+        // the previous lap's time at samples[endExclusive]. Scan forward into the next lap for the updated
+        // official LapLastLapTime matching this segment's real wall-clock duration.
+        const float segmentDurationSec =
+            (endExclusive < samples.size() && samples[endExclusive].sessionTimeSec > lapStartSessionTime)
+                ? static_cast<float>(samples[endExclusive].sessionTimeSec - lapStartSessionTime)
+                : (hasSessionClock
+                       ? std::max(0.0f, static_cast<float>(last.sessionTimeSec - lapStartSessionTime + (1.0 / 60.0)))
+                       : (last.lapCurrentLapTimeSec + (1.0f / 60.0f)));
+
+        float updatedOfficialTime = 0.0f;
+        if (endExclusive < samples.size()) {
+            const int32_t nextLapNo = samples[endExclusive].lap;
+            const float prevLapLastVal = last.lapLastLapTimeSec;
+            const std::size_t forwardLimit = std::min(samples.size(), endExclusive + static_cast<std::size_t>(450));
+            for (std::size_t k = endExclusive; k < forwardLimit; ++k) {
+                if (samples[k].lap != nextLapNo && k > endExclusive + 5) {
+                    break;
+                }
+                const float cand = samples[k].lapLastLapTimeSec;
+                if (cand > 5.0f && cand != prevLapLastVal &&
+                    (!hasSessionClock || segmentDurationSec <= 1.0f || std::fabs(cand - segmentDurationSec) < 1.5f)) {
+                    updatedOfficialTime = cand;
+                    break;
+                }
+            }
+            // Test sources / mocks that set LapLastLapTime exclusively on tick 0 (and 0 on tick 1)
+            if (updatedOfficialTime <= 0.0f) {
+                const float tick0Cand = samples[endExclusive].lapLastLapTimeSec;
+                const bool tick1Zero = (endExclusive + 1 >= samples.size()) || (samples[endExclusive + 1].lapLastLapTimeSec <= 0.0f);
+                if (tick0Cand > 5.0f && tick1Zero &&
+                    (!hasSessionClock || segmentDurationSec <= 1.0f || std::fabs(tick0Cand - segmentDurationSec) < 0.75f)) {
+                    updatedOfficialTime = tick0Cand;
+                }
+            }
+        }
+
         float computedLapTime = 0.0f;
-        if (endExclusive < samples.size() && samples[endExclusive].lapLastLapTimeSec > 5.0f) {
-            computedLapTime = samples[endExclusive].lapLastLapTimeSec;
-        } else if (last.lapCurrentLapTimeSec > 5.0f) {
+        if (updatedOfficialTime > 5.0f) {
+            computedLapTime = updatedOfficialTime;
+        } else if (last.lapCurrentLapTimeSec > 5.0f &&
+                   (!hasSessionClock || segmentDurationSec <= 1.0f ||
+                    std::fabs((last.lapCurrentLapTimeSec + (1.0f / 60.0f)) - segmentDurationSec) < 2.0f)) {
             computedLapTime = last.lapCurrentLapTimeSec + (1.0f / 60.0f);
         } else {
-            computedLapTime = static_cast<float>(last.sessionTimeSec - startSessionTime);
+            computedLapTime = segmentDurationSec;
         }
         lap.lapTimeSeconds = computedLapTime;
 
         const float coverage = maxPct - minPct;
-        lap.isValid = !lap.isOutLap && !lap.isFirstLaunchLap && lap.incidentCount == 0 && count >= 30 &&
+        const bool isPaceFormation = (!startsInPit && lap.lapNumber <= 0 && (first.lapDistPct > 0.12f || peakSpeedKmh < 125.0f));
+        if (isPaceFormation) {
+            lap.isPaceLap = true;
+            lap.isOutLap = false;
+        } else if (startsInPit || (laps.empty() && first.lapDistPct > 0.12f && peakSpeedKmh < 130.0f)) {
+            lap.isOutLap = true;
+        } else if (endsInPit) {
+            lap.isInLap = true;
+            lap.isOutLap = false;
+        } else if (coverage < 0.85f || count < 30 || lap.lapTimeSeconds <= 5.0f) {
+            lap.isIncomplete = true;
+        }
+
+        lap.isValid = !lap.isOutLap && !lap.isInLap && !lap.isPaceLap && !lap.isIncomplete &&
+                      !lap.isFirstLaunchLap && lap.incidentCount == 0 && count >= 30 &&
                       lap.lapTimeSeconds > 5.0f && coverage >= 0.85f;
 
         laps.push_back(std::move(lap));
@@ -441,15 +623,28 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
     }
     finalizeLap(samples.size());
 
-    // Exclude the first non-outlap ("primera vuelta lanzada no-outlap") from fast-lap / Ghost / stint pace
-    // when rolling starts or variable launch distances precede flying laps.
-    std::size_t nonOutLapCount = 0;
+    // Segment stints across refueling pit stops & tag the first green racing lap (isFirstLaunchLap).
+    // Note: in technical analyses (Fuel, Rake, Chassis, Aero), isFirstLaunchLap IS included;
+    // it is only excluded from Record / Ghost / Setup Pace consistency!
+    std::size_t racingLapCount = 0;
     for (const auto& lap : laps) {
-        if (!lap.isOutLap) ++nonOutLapCount;
+        if (!lap.isOutLap && !lap.isPaceLap && !lap.isIncomplete && !lap.isInLap) {
+            ++racingLapCount;
+        }
     }
-    if (nonOutLapCount >= 2) {
+    int32_t currentStint = 1;
+    for (std::size_t i = 0; i < laps.size(); ++i) {
+        if (i > 0) {
+            const float prevEndFuel = laps[i - 1].fuelEndLiters;
+            if (laps[i].hadRefuel || (laps[i].fuelStartLiters > prevEndFuel + 1.5f && prevEndFuel > 0.5f)) {
+                ++currentStint;
+            }
+        }
+        laps[i].stintIndex = currentStint;
+    }
+    if (racingLapCount >= 2) {
         for (auto& lap : laps) {
-            if (!lap.isOutLap) {
+            if (!lap.isOutLap && !lap.isPaceLap && !lap.isIncomplete && !lap.isInLap) {
                 lap.isFirstLaunchLap = true;
                 lap.isValid = false;
                 break;
@@ -564,19 +759,56 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
         s.trackTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.trackTemp, recording.metadata.track.trackTempC);
         s.airTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.airTemp, recording.metadata.track.airTempC);
         s.fuelLevelLiters = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelLevel, 25.0f);
-        s.fuelUsePerHourL = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelUsePerHour, 0.0f);
+        const float rawFuelUse = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelUsePerHour, 0.0f);
+        const float fuelDensity = (recording.metadata.fuelKgPerLtr > 0.4f && recording.metadata.fuelKgPerLtr < 1.5f)
+                                      ? recording.metadata.fuelKgPerLtr
+                                      : gr86::kFuelDensityKgPerLtr;
+        s.fuelUsePerHourL = fieldMap.fuelUseIsKgPerHour ? SafeDivide(rawFuelUse, fuelDensity, rawFuelUse) : rawFuelUse;
 
         s.hasWheelSpeedChannels = (fieldMap.wheelSpeed[0].offset >= 0 || fieldMap.wheelSpeed[2].offset >= 0);
         s.hasSurfaceTempChannels = (fieldMap.tireSurfaceTemp[0][1].offset >= 0 || fieldMap.tireSurfaceTemp[1][1].offset >= 0);
+        s.hasRideHeightChannels = (fieldMap.rideHeight[0].offset >= 0 && fieldMap.rideHeight[2].offset >= 0);
+        s.hasBrakeAbsCutChannel = (fieldMap.brakeAbsCutPct.offset >= 0);
+        s.hasSteeringTorqueChannel = (fieldMap.steeringWheelTorque.offset >= 0);
+        s.splitterRideHeightM = ReadFloat(frame.data(), header.bufLen, fieldMap.splitterRideHeight, 0.0f);
+        if (s.hasBrakeAbsCutChannel) {
+            const float rawCut = std::fabs(ReadFloat(frame.data(), header.bufLen, fieldMap.brakeAbsCutPct, 0.0f));
+            s.brakeAbsCutPct = std::clamp((rawCut <= 1.05f) ? (rawCut * 100.0f) : rawCut, 0.0f, 100.0f);
+        }
+        s.steeringWheelTorqueNm = ReadFloat(frame.data(), header.bufLen, fieldMap.steeringWheelTorque, 0.0f);
+        if (fieldMap.dcAbs.offset >= 0) {
+            s.liveAbsDial = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(ReadFloat(frame.data(), header.bufLen, fieldMap.dcAbs, -1.0f))), 0, 12));
+        }
+        if (fieldMap.dcTc.offset >= 0) {
+            s.liveTcDial = static_cast<int8_t>(std::clamp(static_cast<int>(std::lround(ReadFloat(frame.data(), header.bufLen, fieldMap.dcTc, -1.0f))), 0, 12));
+        }
         for (std::size_t c = 0; c < 4; ++c) {
             s.shockDeflM[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.shockDefl[c], 0.0f);
             s.shockVelMs[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.shockVel[c], 0.0f);
-            s.tirePressureKpa[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.tirePress[c], 206.84f);
+            s.rideHeightM[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.rideHeight[c], 0.0f);
+            s.brakeLinePressBar[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.brakeLinePress[c], 0.0f);
+            // Leave 0.0 / -1.0 when binary channel is absent so real SessionInfo YAML values are never overwritten by fake defaults
+            s.tirePressureKpa[c] = (fieldMap.tirePress[c].offset >= 0)
+                                       ? ReadFloat(frame.data(), header.bufLen, fieldMap.tirePress[c], 0.0f)
+                                       : 0.0f;
             s.wheelSpeedMs[c] = ReadFloat(frame.data(), header.bufLen, fieldMap.wheelSpeed[c], s.speedMs);
             for (std::size_t omi = 0; omi < 3; ++omi) {
-                s.tireTempC[c][omi] = ReadFloat(frame.data(), header.bufLen, fieldMap.tireTemp[c][omi], 75.0f);
-                s.tireSurfaceTempC[c][omi] = ReadFloat(frame.data(), header.bufLen, fieldMap.tireSurfaceTemp[c][omi], s.tireTempC[c][omi]);
-                s.tireWearPct[c][omi] = ReadFloat(frame.data(), header.bufLen, fieldMap.tireWear[c][omi], 100.0f);
+                s.tireTempC[c][omi] = (fieldMap.tireTemp[c][omi].offset >= 0)
+                                          ? ReadFloat(frame.data(), header.bufLen, fieldMap.tireTemp[c][omi], 0.0f)
+                                          : 0.0f;
+                s.tireSurfaceTempC[c][omi] = (fieldMap.tireSurfaceTemp[c][omi].offset >= 0)
+                                                 ? ReadFloat(frame.data(), header.bufLen, fieldMap.tireSurfaceTemp[c][omi], s.tireTempC[c][omi])
+                                                 : s.tireTempC[c][omi];
+                if (fieldMap.tireWear[c][omi].offset >= 0) {
+                    float rawWear = ReadFloat(frame.data(), header.bufLen, fieldMap.tireWear[c][omi], -1.0f);
+                    // iRacing binary .ibt logs LFwearL..RRwearR as 0.0..1.0 fraction; convert to 0..100%
+                    if (rawWear >= 0.0f && rawWear <= 1.05f) {
+                        rawWear *= 100.0f;
+                    }
+                    s.tireWearPct[c][omi] = std::clamp(rawWear, 0.0f, 100.0f);
+                } else {
+                    s.tireWearPct[c][omi] = -1.0f;
+                }
             }
         }
 
@@ -585,6 +817,36 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
         s.onTrack = ReadBool(frame.data(), header.bufLen, fieldMap.onTrack, true);
 
         rawSamples.push_back(s);
+    }
+
+    // Capture true end-of-run tire snapshot from the final recorded .ibt frames (where iRacing writes pit-updated
+    // LFtempCL/CM/CR, LFwearL/M/R, and LFpress when stopping in boxes at the end of a stint)
+    if (!rawSamples.empty()) {
+        const auto& lastFrame = rawSamples.back();
+        const auto& firstFrame = rawSamples.front();
+        for (std::size_t c = 0; c < 4; ++c) {
+            if (lastFrame.tirePressureKpa[c] > 70.0f) {
+                recording.metadata.setup.lastHotPsi[c] = lastFrame.tirePressureKpa[c] * 0.14503774f;
+            }
+            const bool lastTempValid = (lastFrame.tireTempC[c][0] > 15.0f &&
+                                        lastFrame.tireTempC[c][1] > 15.0f &&
+                                        lastFrame.tireTempC[c][2] > 15.0f);
+            const bool tempChangedFromStart =
+                std::fabs(lastFrame.tireTempC[c][1] - firstFrame.tireTempC[c][1]) > 0.25f ||
+                std::fabs(lastFrame.tireTempC[c][0] - lastFrame.tireTempC[c][2]) > 0.25f;
+            if (lastTempValid && (tempChangedFromStart || recording.metadata.setup.lastTempsOmiC[c][1] <= 1.0f)) {
+                recording.metadata.setup.lastTempsOmiC[c] = lastFrame.tireTempC[c];
+            }
+            const bool lastWearValid = (lastFrame.tireWearPct[c][0] >= 0.0f &&
+                                        lastFrame.tireWearPct[c][1] >= 0.0f &&
+                                        lastFrame.tireWearPct[c][2] >= 0.0f);
+            const bool wearChanged = (lastFrame.tireWearPct[c][0] < 99.8f ||
+                                      lastFrame.tireWearPct[c][1] < 99.8f ||
+                                      lastFrame.tireWearPct[c][2] < 99.8f);
+            if (lastWearValid && wearChanged) {
+                recording.metadata.setup.treadRemainingPct[c] = lastFrame.tireWearPct[c];
+            }
+        }
     }
 
     recording.laps = SegmentSamplesIntoLaps(rawSamples, recording.metadata.track);

@@ -125,6 +125,16 @@ inline constexpr float kLitersPerGal = 3.7854118f;
     return buf;
 }
 
+[[nodiscard]] inline std::string FormatPressureDelta(float deltaPsi, UnitSystem sys) {
+    char buf[32];
+    if (sys == UnitSystem::Metric) {
+        std::snprintf(buf, sizeof(buf), "%+.0f kPa", PressurePsiToDisplay(deltaPsi, sys));
+    } else {
+        std::snprintf(buf, sizeof(buf), "%+.1f psi", deltaPsi);
+    }
+    return buf;
+}
+
 [[nodiscard]] inline std::string FormatWeightValue(float lbs, UnitSystem sys) {
     char buf[32];
     if (sys == UnitSystem::Metric) {

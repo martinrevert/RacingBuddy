@@ -1,123 +1,56 @@
 # RacingBuddy
 
-Native **C++20 / DirectX 11** iRacing companion application engineered specifically for the **Toyota GR86**, featuring a lock-free 60 Hz telemetry pipeline, an adaptive multi-column Telemetry & Setup Workbench, transparent click-through in-car HUD overlays, and deterministic/AI trackside engineering assistance.
+> **Language / Idioma:** **English & Espanol** — Bilingual live-selectable inside **Settings (`Espanol` / `English`)** (`settings.json`: `"language": "es" | "en"`).
+
+Native **C++20 / DirectX 11** iRacing Companion App built specifically for the **Toyota GR86 Cup**, delivering a transparent click-through **In-Car HUD** (60 Hz), a **Garage Telemetry Workbench** (ImPlot), a **Trackside Engineer Interpretation & Glossary Engine**, a **GR86 Empirical Lab** (Tires, 4-Corner Suspension & Fuel/Variable Rake, Aerodynamics Wing Sweep, A/B Comparator), and a **Bilingual Voice + AI Engineer** (Whisper STT + Piper TTS + Ollama / Google Gemini).
 
 ---
 
-## Features
+## English Overview
 
-- **Lock-Free 60 Hz Core:** SPSC ring buffers and aligned atomic triple-buffered snapshots ensure zero simulation jitter or frame drops.
-- **Dual Windows GUI Architecture:**
-  - **Garage Telemetry Workbench (Desktop Window):** Native maximized Windows titlebar, synchronized distance-aligned telemetry plots (`ImPlot`), friction circle (G-G), damper velocity histograms, bumpstop channel, 2D track map, pedagogical diagnostics, deterministic GR86 setup matrix (respecting fixed 50.0% brake bias and front-only bump rubbers), and AI engineering terminal (local Ollama or Gemini/OpenAI/Claude).
-  - **In-Car HUD Overlays (Transparent Window):** Hardware-composited (`DirectComposition` + `DWM`) click-through transparent overlays (`Delta Bar`, `Pedals & ABS`, `Coaching Card`, `PTT Indicator`) with persistent drag-and-drop layout editing.
-- **Zero Pre-Bound Shortcut Conflicts:** All keyboard combos and **DirectInput8** steering wheel / button-box shortcuts start **unbound** so nothing collides with iRacing (`Alt+K` is never reserved). Configure your own controls in **Settings**.
-- **Spatial Ghost & Audio Coaching:** Strict distance-based (`LapDistPct`) ghost comparison, 6 kinematic coaching events, >0.25s ABS intrusion warnings, 40 m audio cue expiration, Windows Core Audio simulator ducking, and Push-to-Talk voice queries.
-- **SQLite3 WAL Persistence:** Stores track profiles, binary compressed Ghost laps (`.ibt` and Garage61 JSON import supported), setup stints, HUD overlay positions, and input bindings under `%LOCALAPPDATA%\RacingBuddy\`.
+### Key Capabilities
+1. **In-Car HUD & Live Coaching (`WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED`):**
+   - Distance-aligned Ghost delta bar (`LapDistPct`) with zero-lock SPSC 60 Hz pipeline.
+   - Live Throttle/Brake traces vs Ghost, >80% brake threshold & ABS intervention alert.
+   - Drag-and-drop **HUD Edit Mode** layout saved cleanly across sessions.
+2. **Telemetry Workbench & Trackside Interpretation:**
+   - Synchronized plots vs distance (`Speed & Delta`, `Pedals & ABS`, `Steering & Yaw Rate`, `Front Bumpstop Deflection`), linked vertical cursor, `G-G Friction Circle`, `Damper Velocity Histograms`, and `2D Track Map`.
+   - Pedagogical diagnostic separating **Driver Technique** (two-stage braking, missing trail-braking, ABS over-intrusion) from **GR86 Chassis Mechanics** (front bumpstop contact) with an interactive `(?)` engineering glossary.
+3. **Deterministic GR86 Setup Engine & Empirical Lab (`Laboratorio Empirico GR86`):**
+   - **Tire Laboratory:** Operates in two unmistakable modes — **`NO SWEEP` (L/R Axle Equalization + OMI/IMO Crown)** without any hardcoded pressure reference, or **`WITH .IBT SWEEP`** calibrated via Test Drive pressure sweeps (`P95 Grip vs Hot Pressure`). See [Scientific Pressure Sweep Guide (EN)](docs/GR86_PRESSURE_SWEEP_GUIDE.en.md).
+   - **Chassis, Roll, Suspension & Fuel/Variable Rake Lab:** Multi-stint technical aggregation (including clean, launch, in-lap, and incident laps with pitlane & crash-spike filtering) tracking fuel burn, mass loss, dynamic nose-weight drift, 4-corner damper histograms, front bumpstop clearance, and variable rake.
+   - **Aerodynamics Lab & A/B Setup Comparator:** Analyzes high-speed vs low-speed Ackermann balance shift, rear aero squat, `5° / 10° / 15°` wing sweeps, and YAML diff + distance-aligned delta comparison.
+4. **Full Bilingual Support (`English` / `Espanol`):**
+   - Instant runtime toggle in **Settings**: switches UI panels, HUD banners, audio phrases, Whisper `-l es|en` recognition, Piper TTS language matching (with SAPI5 fallback), Empirical Labs, Setup reports, Help Glossary, and AI prompts (`Ollama` / `Google Gemini`).
 
 ---
 
-## Running RacingBuddy (Windows x64)
+## Resumen en Espanol
 
-`RacingBuddy.exe` is built as a native **Windows GUI** application (`/SUBSYSTEM:WINDOWS`). Double-clicking the desktop shortcut or executable never spawns an extra console window.
+### Capacidades Principales
+1. **HUD Transparente en Cabina y Coach 60 Hz:**
+   - Barra de delta alineada estrictamente por distancia (`LapDistPct`), trazas comparativas de pedales vs Ghost, alerta de ABS (>80%) y tarjetas flotantes de coaching sin bloqueos en el hot path.
+   - **Modo Edicion HUD** interactivo con arrastrar y soltar.
+2. **Estacion de Telemetria e Interpretacion de Ingeniero de Pista:**
+   - Graficas sincronizadas vs distancia, diagrama `G-G`, histogramas de amortiguador, canal matematico de topes delanteros (`Front Bump Rubber`) y mapa 2D del circuito.
+   - Diagnostico didactico que separa errores de **Tecnica del Piloto** de limites de **Chasis GR86**, mas glosario `(?)` interactivo.
+3. **Motor Determinista de Setup GR86 y Laboratorio Empirico:**
+   - **Laboratorio de Neumaticos:** Dos modos claros — **`SIN BARRIDO` (Igualacion L/R por eje + corona OMI/IMO)** sin meta fija artificial, o **`CON BARRIDO .IBT`** tras calibrar presiones en Test Drive midiendo agarre P95 real. Ver [Guia de Barrido de Presiones GR86 (ES)](docs/GUIA_BARRIDO_PRESIONES_GR86.md).
+   - **Laboratorio de Chasis, Rolido, Suspension y Rake Variable:** Analisis tecnico multi-stint (combustible, peso perdido, nose weight dinamico, histogramas de las 4 esquinas y rake variable por consumo).
+   - **Laboratorio de Aerodinamia (`5° / 10° / 15°`) y Comparador A/B:** Shift de balance entre curva lenta y rapida, squat trasero y comparacion A/B alineada por distancia con diff de garaje.
+4. **Internacionalizacion Completa (`Espanol` / `English`):**
+   - Configurable en vivo desde **Settings**: adapta interfaz, HUD, Whisper (`-l es|en`), voces Piper (`es_*.onnx` / `en_*.onnx` con fallback SAPI5), reportes tecnicos, glosario y prompts para **Ollama / Google Gemini**.
 
-### 1. Windows GUI Launch Modes
+---
 
-| Launch Command / Method | Behavior |
-| :--- | :--- |
-| `RacingBuddy.exe` *(or Desktop / Start Menu shortcut)* | Opens the **Garage Telemetry Workbench** and automatically listens for live iRacing shared memory telemetry (`--live` is enabled by default). Once connected, it automatically switches between HUD overlays on track and Garage Workbench in pit lane. |
-| `RacingBuddy.exe --overlays` *(or `--hud`)* | **Direct-to-Overlays Mode:** Starts immediately with the Garage window hidden and renders only the transparent click-through **In-Car HUD Overlays** on top of iRacing. |
-| `RacingBuddy.exe --offline` *(or `--no-live`)* | Opens the **Garage Telemetry Workbench** without polling iRacing shared memory (useful for pure `.ibt` / Garage61 JSON telemetry analysis). |
-| `RacingBuddy.exe --log-level <level>` | Overrides the runtime async log level (`trace`, `debug`, `info`, `warn`, `error`, `critical`, `off`). Defaults to `info`. |
-
-> **Asynchronous Disk Logs:** RacingBuddy writes non-blocking rotating logs via `spdlog` to `%LOCALAPPDATA%\RacingBuddy\logs\racingbuddy.log` (5 MB x 5 files). Default runtime severity is `INFO`, while all 6 severity levels (`trace`, `debug`, `info`, `warn`, `error`, `critical`) can be toggled anytime via `--log-level` or **Settings**.
-
-> **Persistent Direct-to-Overlays Startup:** Inside the app, open **Settings**, enable **`Iniciar directamente en modo Overlays (HUD)`**, and RacingBuddy will launch straight into transparent HUD overlays on every future start without needing command-line flags.
-
-### 2. CLI Diagnostics & Console Output
-
-Even though `RacingBuddy.exe` uses the Windows GUI subsystem (so normal GUI launches have no console window), diagnostic flags automatically attach to your parent terminal (`AttachConsole`) or write to redirected pipes (`Out-String`, `>`, CI runners):
+## Build & Setup / Compilacion y Audio
 
 ```powershell
-# Show CLI options and GUI launch modes
-.\RacingBuddy.exe --help | Out-String
-
-# Print application version (SemVer)
-.\RacingBuddy.exe --version | Out-String
-
-# Verify embedded third-party library versions & runtime initialization
-.\RacingBuddy.exe --self-check | Out-String
-```
-
-> **PowerShell note:** Because PowerShell treats GUI subsystem binaries asynchronously by default when stdout isn't piped, append `| Out-String` (or run from `cmd.exe`) if you want PowerShell to wait and display the CLI output inline.
-
-Example `--self-check` output:
-```text
-RacingBuddy v0.1.0 (Self-Check)
-  ImGui:    1.93.1 WIP
-  ImPlot:   1.2 WIP
-  SQLite3:  3.38.2
-  zlib:     1.4.0.1-motley
-  yaml-cpp: OK
-  simdjson: OK
-```
-
----
-
-## Configuring Shortcuts & Steering Wheel Buttons
-
-1. Click **`Settings`** in the top menu bar of the Garage Dashboard.
-2. Under **`ATAJOS DE TECLADO Y VOLANTE / JOYSTICK`**, click **`Asignar`** next to any action:
-   - **Alternar HUD / Dashboard**
-   - **Editar Posicion Overlays HUD**
-   - **Push-to-Talk (Ingeniero AI)**
-3. Press any keyboard combination (`Ctrl`/`Alt`/`Shift` + key) or any button on a connected DirectInput8 steering wheel / button box (`ESC` cancels capture).
-4. Preferences and overlay coordinates are saved automatically to `%LOCALAPPDATA%\RacingBuddy\settings.json` and `%LOCALAPPDATA%\RacingBuddy\hud_layout.json`.
-
----
-
-## Building from Source (Git Submodules)
-
-All third-party dependencies live in [`third_party/`](third_party/) as independent **Git submodules** (no `vcpkg` installation required):
-
-- `third_party/imgui` (`docking` branch)
-- `third_party/implot`
-- `third_party/sqlite3`
-- `third_party/simdjson`
-- `third_party/yaml-cpp`
-- `third_party/zlib`
-- `third_party/Catch2`
-- `third_party/irsdk`
-- `third_party/spdlog`
-
-### Prerequisites
-- Visual Studio 2022 / BuildTools (`MSVC v143+`, Windows 10/11 SDK)
-- CMake 3.28+ & Ninja
-- NSIS 3.x *(optional, for building the Windows x64 installer)*
-
-### Clone, Build, Test & Package
-
-```powershell
-# 1. Clone with all third-party submodules
-git clone --recursive <repository-url>
-cd RacingBuddy
-
-# 2. Configure & build Release x64 (from VS x64 Developer Prompt)
+# Configure, build tests, run CTest, build GUI app (vcpkg manifest + MSVC 2022)
 cmake --preset windows-release
-cmake --build --preset windows-release
-
-# 3. Run Catch2 unit test suite (41 tests)
+cmake --build --preset windows-release --target racingbuddy_tests RacingBuddy
 ctest --preset windows-release --output-on-failure
-
-# 4. Run CLI self-check
-.\build\windows-release\RacingBuddy.exe --self-check | Out-String
-
-# 5. Generate NSIS Windows x64 installer and portable ZIP
-cpack --config build\windows-release\CPackConfig.cmake -G NSIS -B dist
-cpack --config build\windows-release\CPackConfig.cmake -G ZIP -D CPACK_PACKAGE_FILE_NAME=RacingBuddy-v0.1.0-win64-portable -B dist
 ```
 
-### Updating a Single Third-Party Dependency
-
-```powershell
-git submodule update --remote third_party/<library>
-```
+- **Audio / Voice Models (`assets/audio/`):** See [`assets/audio/README.txt`](assets/audio/README.txt) for `whisper-cli.exe` (`ggml-small.bin` / `ggml-base.bin` multilingual) and `piper.exe` (`es_*.onnx` / `en_*.onnx`).
+- **GR86 Constraints (`AGENTS.md`):** Brake Bias locked `50.0%`, Front-only bump rubber, Cross Weight `50.0%`, Rear Toe-in >= `0.0`, Rear Wing `5° / 10° / 15°`.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "analysis/setup_diagnostics.hpp"
+#include "core/i18n.hpp"
 #include "core/result.hpp"
 
 #include <string>
@@ -17,7 +18,9 @@ struct AiValidatedResponse {
 };
 
 // Parses LLM JSON output with simdjson and filters every setup proposal against GR86 physical limits.
-[[nodiscard]] Result<AiValidatedResponse> ParseAndValidateAiSetupJson(std::string_view jsonText);
+[[nodiscard]] Result<AiValidatedResponse> ParseAndValidateAiSetupJson(
+    std::string_view jsonText,
+    AppLanguage lang = GetActiveLanguage());
 
 // Validates a single JSON-derived proposal against the closed Toyota GR86 catalog and ranges.
 [[nodiscard]] Result<void> ValidateAiProposalItem(const SetupChangeProposal& proposal);

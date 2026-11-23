@@ -4,9 +4,29 @@
 #include "core/telemetry_types.hpp"
 
 #include <array>
+#include <cstdint>
 #include <string>
 
 namespace rb {
+
+// Empirically calibrated (or baseline Manual V2) GR86 tire target window.
+// trackId == 0 represents the global Toyota GR86 tire build calibration;
+// trackId > 0 represents an optional track-specific override stored in SQLite.
+struct TireCalibrationProfile {
+    int64_t trackId = 0;
+    float targetHotPsiFront = gr86::kTargetHotTirePressurePsi;
+    float targetHotPsiRear = gr86::kTargetHotTirePressurePsi;
+    float optimalTempMinC = gr86::kOptimalTireTempMinC;
+    float optimalTempPeakC = gr86::kOptimalTireTempRaceMaxC;
+    float optimalTempMaxC = gr86::kOptimalTireTempPeakMaxC;
+    float measuredOptimalBetaDeg = 0.0f;
+    float measuredPeakCombinedG = 0.0f;
+    float trackTempRefC = 25.0f;
+    int32_t runsAnalyzed = 0;
+    bool isCalibrated = false;
+    std::string notes;
+    std::string updatedAt;
+};
 
 enum class TirePressureStatus : uint8_t {
     Optimal = 0,
@@ -22,14 +42,15 @@ enum class TireCamberStatus : uint8_t {
 
 enum class TireTempBandStatus : uint8_t {
     ColdBelow85C = 0,
-    Optimal85To100C = 1,        // Ideal race & general window (85-100 C)
-    QualifyingPeak100To105C = 2,// Peak qualifying grip (~100-105 C; caution for race longevity)
-    OverheatedAbove105C = 3     // Above 105 C optimal ceiling
+    Optimal85To100C = 1,        // Ideal race & general window (min..peak)
+    QualifyingPeak100To105C = 2,// Peak qualifying grip (peak..max; caution for race longevity)
+    OverheatedAbove105C = 3     // Above optimal ceiling
 };
 
 struct TireCornerDiagnostic {
     float startingColdPsi = 25.0f;
     float lastHotPsi = 30.0f;
+    float targetHotPsi = gr86::kTargetHotTirePressurePsi;
     float recommendedColdPsi = 25.0f;
     float coldDeltaPsi = 0.0f;
 
@@ -50,6 +71,12 @@ struct TireCornerDiagnostic {
 
 struct TireDiagnosticSummary {
     std::array<TireCornerDiagnostic, 4> corners{};
+    float targetHotPsiFront = gr86::kTargetHotTirePressurePsi;
+    float targetHotPsiRear = gr86::kTargetHotTirePressurePsi;
+    float optimalTempMinC = gr86::kOptimalTireTempMinC;
+    float optimalTempPeakC = gr86::kOptimalTireTempRaceMaxC;
+    float optimalTempMaxC = gr86::kOptimalTireTempPeakMaxC;
+    bool usingEmpiricalCalibration = false;
     bool anyThermalOverpressure = false;
     bool anyThermalUnderpressure = false;
     bool anyCamberOutOfWindow = false;
@@ -58,9 +85,10 @@ struct TireDiagnosticSummary {
     bool anyOverheated105C = false;
 };
 
-// Computes target cold pressures (toward 30.0 psi / 207 kPa hot) and OMI thermal diagnostics.
+// Computes target cold pressures (toward calibrated or default 30.0 psi / 207 kPa hot) and OMI thermal diagnostics.
 [[nodiscard]] TireDiagnosticSummary AnalyzeTireDiagnostics(const gr86::GarageSetup& setup,
                                                            const StintValidationResult& stint,
-                                                           const LapTelemetryData* overrideRefLap = nullptr);
+                                                           const LapTelemetryData* overrideRefLap = nullptr,
+                                                           const TireCalibrationProfile* calibration = nullptr);
 
 } // namespace rb

@@ -61,6 +61,18 @@ struct MathChannelsData {
     std::array<float, 4> peakGripHotPressurePsi{30.0f, 30.0f, 30.0f, 30.0f};
     bool hasEmpiricalTireModelData = false;
 
+    // P1 60Hz GR86 channels: Real Ride Heights, Splitter Clearance, ABS Cut %, and FFB Front Tire Saturation
+    bool hasRideHeightMetrics = false;
+    float meanDynamicRakeMm = 0.0f;          // Rear - Front real ride height (>100 km/h)
+    float minSplitterRideHeightMm = 0.0f;    // Min CFSRrideHeight in motion (>25 km/h)
+    bool splitterBottomingDetected = false;  // CFSRrideHeight < 5.0 mm
+    bool hasBrakeAbsCutMetrics = false;
+    float maxBrakeAbsCutPct = 0.0f;          // Peak BrakeABScutPct (0..100%)
+    float meanBrakeAbsCutPctWhenActive = 0.0f;
+    bool hasSteeringTorqueMetrics = false;
+    float peakSteeringTorqueNm = 0.0f;       // Peak |SteeringWheelTorque|
+    float frontTireTorqueDropoffPct = 0.0f;  // % of cornering where |steer| rises while |FFB torque| drops >12%
+
     // 2D closed track coordinates integrated from speed and yaw rate
     std::vector<float> trackMapX;
     std::vector<float> trackMapY;

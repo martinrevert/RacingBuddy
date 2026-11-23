@@ -1,6 +1,7 @@
 #include "core/logger.hpp"
 
 #include <spdlog/async.h>
+#include <spdlog/sinks/null_sink.h>
 #include <spdlog/sinks/rotating_file_sink.h>
 
 #include <algorithm>
@@ -94,6 +95,9 @@ void ShutdownAsyncLogger() {
         g_asyncLogger.reset();
     }
     spdlog::shutdown();
+    auto fallback = std::make_shared<spdlog::logger>("", std::make_shared<spdlog::sinks::null_sink_mt>());
+    fallback->set_level(spdlog::level::off);
+    spdlog::set_default_logger(std::move(fallback));
 }
 
 void FlushAsyncLogger() {

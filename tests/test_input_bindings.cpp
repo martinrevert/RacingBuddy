@@ -1,3 +1,4 @@
+#include "core/i18n.hpp"
 #include "core/input_bindings.hpp"
 #include "core/input_manager.hpp"
 
@@ -107,4 +108,37 @@ TEST_CASE("InputManager correctly classifies modifier virtual keys", "[settings]
     REQUIRE(rb::InputManager::IsModifierKeyVk(0x11)); // VK_CONTROL
     REQUIRE(rb::InputManager::IsModifierKeyVk(0x12)); // VK_MENU (Alt)
     REQUIRE_FALSE(rb::InputManager::IsModifierKeyVk('H'));
+}
+
+TEST_CASE("AppSettings persists Spanish/English language selection and localizes binding labels", "[settings][i18n]") {
+    REQUIRE(rb::ParseAppLanguage("en") == rb::AppLanguage::English);
+    REQUIRE(rb::ParseAppLanguage("English") == rb::AppLanguage::English);
+    REQUIRE(rb::ParseAppLanguage("es") == rb::AppLanguage::Spanish);
+    REQUIRE(std::string(rb::FormatAppLanguageCode(rb::AppLanguage::English)) == "en");
+    REQUIRE(std::string(rb::FormatAppLanguageCode(rb::AppLanguage::Spanish)) == "es");
+
+    rb::InputBinding empty{};
+    REQUIRE(rb::FormatBindingLabel(empty, rb::AppLanguage::Spanish) == "Sin asignar");
+    REQUIRE(rb::FormatBindingLabel(empty, rb::AppLanguage::English) == "Unbound");
+
+    rb::InputBinding wheelBtn{};
+    wheelBtn.kind = rb::InputDeviceKind::GamepadJoystick;
+    wheelBtn.deviceName = "Simagic GT Neo";
+    wheelBtn.buttonIndex = 6;
+    REQUIRE(rb::FormatBindingLabel(wheelBtn, rb::AppLanguage::Spanish) == "Simagic GT Neo [Boton 7]");
+    REQUIRE(rb::FormatBindingLabel(wheelBtn, rb::AppLanguage::English) == "Simagic GT Neo [Button 7]");
+
+    const auto cfgPath = std::filesystem::temp_directory_path() / "rb_test_settings_i18n.json";
+    std::error_code ec;
+    std::filesystem::remove(cfgPath, ec);
+
+    rb::AppSettings cfg{};
+    cfg.language = rb::AppLanguage::English;
+    REQUIRE(rb::SaveAppSettingsFile(cfgPath, cfg).has_value());
+
+    const auto loadedRes = rb::LoadAppSettingsFile(cfgPath);
+    REQUIRE(loadedRes.has_value());
+    REQUIRE(loadedRes.value().language == rb::AppLanguage::English);
+
+    std::filesystem::remove(cfgPath, ec);
 }

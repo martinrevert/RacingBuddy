@@ -1,7 +1,9 @@
+#include "analysis/math_channels.hpp"
 #include "analysis/setup_diagnostics.hpp"
 #include "analysis/stint_validator.hpp"
 #include "analysis/tire_calculator.hpp"
-#include "core/telemetry_source.hpp"
+#include "core/session_info_parser.hpp"
+#include "test_telemetry_fixtures.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -10,77 +12,78 @@
 #include <string>
 #include <vector>
 
-    namespace {
+namespace {
 
-  rb::LapTelemetryData MakeSyntheticHandlingLap(
-      int32_t lapNumber, float lapTimeSec, float speedKmh, float throttlePct,
-      float brakePct, float steerDeg, float yawRateRadS, float latAccelG,
-      float longAccelG, float velocityYMs, float frontShockDeflMm = 12.0f) {
-    rb::LapTelemetryData lap;
-    lap.lapNumber = lapNumber;
-    lap.trackId = 191;
-    lap.lapTimeSeconds = lapTimeSec;
-    lap.trackLengthMeters = 3660.0f;
-    lap.isValid = true;
-    lap.isOutLap = false;
-    lap.incidentCount = 0;
-    lap.fuelStartLiters = 25.0f;
-    lap.fuelEndLiters = 23.5f;
-    for (std::size_t c = 0; c < 4; ++c) {
-      lap.endTirePressurePsi[c] = 30.0f;
-      lap.endTireTempOmiC[c] = {86.0f, 89.0f, 92.0f};
-      lap.endTireWearPct[c] = {98.0f, 98.0f, 98.0f};
-    }
-
-    constexpr int N = 120;
-    for (int i = 0; i < N; ++i) {
-      const float u = static_cast<float>(i) / static_cast<float>(N);
-      lap.sampleTimeSec.push_back(u * lapTimeSec);
-      lap.lapDistPct.push_back(u);
-      lap.lapDistMeters.push_back(u * 3660.0f);
-      lap.speedKmh.push_back(speedKmh);
-      lap.throttlePct.push_back(throttlePct);
-      lap.brakePct.push_back(brakePct);
-      lap.steerAngleDeg.push_back(steerDeg);
-      lap.yawRateRadS.push_back(yawRateRadS);
-      lap.latAccelG.push_back(latAccelG);
-      lap.longAccelG.push_back(longAccelG);
-      lap.velocityXMs.push_back(speedKmh / 3.6f);
-      lap.velocityYMs.push_back(velocityYMs);
-      lap.absActive.push_back(0.0f);
-      lap.flShockDeflMm.push_back(frontShockDeflMm);
-      lap.frShockDeflMm.push_back(frontShockDeflMm);
-      lap.rlShockDeflMm.push_back(10.0f);
-      lap.rrShockDeflMm.push_back(10.0f);
-      lap.flShockVelMmS.push_back(5.0f);
-      lap.frShockVelMmS.push_back(5.0f);
-      lap.rlShockVelMmS.push_back(5.0f);
-      lap.rrShockVelMmS.push_back(5.0f);
-    }
-    return lap;
+rb::LapTelemetryData
+MakeSyntheticHandlingLap(int32_t lapNumber, float lapTimeSec, float speedKmh,
+                         float throttlePct, float brakePct, float steerDeg,
+                         float yawRateRadS, float latAccelG, float longAccelG,
+                         float velocityYMs, float frontShockDeflMm = 12.0f) {
+  rb::LapTelemetryData lap;
+  lap.lapNumber = lapNumber;
+  lap.trackId = 191;
+  lap.lapTimeSeconds = lapTimeSec;
+  lap.trackLengthMeters = 3660.0f;
+  lap.isValid = true;
+  lap.isOutLap = false;
+  lap.incidentCount = 0;
+  lap.fuelStartLiters = 25.0f;
+  lap.fuelEndLiters = 23.5f;
+  for (std::size_t c = 0; c < 4; ++c) {
+    lap.endTirePressurePsi[c] = 30.0f;
+    lap.endTireTempOmiC[c] = {86.0f, 89.0f, 92.0f};
+    lap.endTireWearPct[c] = {98.0f, 98.0f, 98.0f};
   }
 
-  rb::TelemetryRecording MakeStintRecordingFromTemplate(
-      const rb::LapTelemetryData &tpl,
-      const rb::gr86::GarageSetup &setup = {}) {
-    rb::TelemetryRecording rec;
-    rec.metadata.track = {191, "Okayama", "Full", 3660.0f, 28.0f, 21.0f};
-    rec.metadata.isToyotaGr86 = true;
-    rec.metadata.setup = setup;
-    for (int i = 1; i <= 3; ++i) {
-      auto lap = tpl;
-      lap.lapNumber = i;
-      rec.laps.push_back(std::move(lap));
-    }
-    return rec;
+  constexpr int N = 120;
+  for (int i = 0; i < N; ++i) {
+    const float u = static_cast<float>(i) / static_cast<float>(N);
+    lap.sampleTimeSec.push_back(u * lapTimeSec);
+    lap.lapDistPct.push_back(u);
+    lap.lapDistMeters.push_back(u * 3660.0f);
+    lap.speedKmh.push_back(speedKmh);
+    lap.throttlePct.push_back(throttlePct);
+    lap.brakePct.push_back(brakePct);
+    lap.steerAngleDeg.push_back(steerDeg);
+    lap.yawRateRadS.push_back(yawRateRadS);
+    lap.latAccelG.push_back(latAccelG);
+    lap.longAccelG.push_back(longAccelG);
+    lap.velocityXMs.push_back(speedKmh / 3.6f);
+    lap.velocityYMs.push_back(velocityYMs);
+    lap.absActive.push_back(0.0f);
+    lap.flShockDeflMm.push_back(frontShockDeflMm);
+    lap.frShockDeflMm.push_back(frontShockDeflMm);
+    lap.rlShockDeflMm.push_back(10.0f);
+    lap.rrShockDeflMm.push_back(10.0f);
+    lap.flShockVelMmS.push_back(5.0f);
+    lap.frShockVelMmS.push_back(5.0f);
+    lap.rlShockVelMmS.push_back(5.0f);
+    lap.rrShockVelMmS.push_back(5.0f);
   }
+  return lap;
+}
 
-  bool HasComponent(const rb::SetupDiagnosticReport &report,
-                    const std::string &comp) {
-    return std::any_of(
-        report.proposals.begin(), report.proposals.end(),
-        [&](const rb::SetupChangeProposal &p) { return p.component == comp; });
+rb::TelemetryRecording
+MakeStintRecordingFromTemplate(const rb::LapTelemetryData &tpl,
+                               const rb::gr86::GarageSetup &setup = {}) {
+  rb::TelemetryRecording rec;
+  rec.metadata.track = {191, "Okayama", "Full", 3660.0f, 28.0f, 21.0f};
+  rec.metadata.isToyotaGr86 = true;
+  rec.metadata.setup = setup;
+  for (int i = 1; i <= 3; ++i) {
+    auto lap = tpl;
+    lap.lapNumber = i;
+    rec.laps.push_back(std::move(lap));
   }
+  return rec;
+}
+
+bool HasComponent(const rb::SetupDiagnosticReport &report,
+                  const std::string &comp) {
+  return std::any_of(
+      report.proposals.begin(), report.proposals.end(),
+      [&](const rb::SetupChangeProposal &p) { return p.component == comp; });
+}
 
 } // namespace
 
@@ -119,40 +122,72 @@ TEST_CASE("StintValidator filters outlaps, incident laps, and >1.0s outliers",
   REQUIRE(res.paceSpreadSec == Catch::Approx(0.4f));
 }
 
-TEST_CASE("TireCalculator computes 30.0 psi cold target and OMI thermal deltas",
+TEST_CASE("TireCalculator derives empirical OMI/IMO crown adjustments without "
+          "fixed 30 psi and obeys calibrated targets",
           "[phase3][tires]") {
   rb::gr86::GarageSetup setup{};
-  setup.startingColdPsi = {25.0f, 25.0f, 25.0f, 25.0f};
-  setup.lastHotPsi = {31.8f, 28.5f, 30.0f, 30.0f};
+  // Start FL above the 172 kPa (25.0 psi) GR86 legal floor so lowering cold pressure is legally possible
+  setup.startingColdPsi = {27.0f, 25.0f, 25.0f, 25.0f};
+  setup.lastHotPsi = {29.5f, 26.8f, 27.4f, 27.4f};
   setup.lastTempsOmiC[0] = {
-      86.0f, 95.0f, 92.0f}; // T_M=95 vs (86+92)/2=89 -> +6.0 C overinflated
-  setup.lastTempsOmiC[1] = {88.0f, 84.0f,
-                            94.0f}; // T_M=84 vs 91 -> -7.0 C underinflated
-  setup.lastTempsOmiC[2] = {86.0f, 89.0f,
-                            92.0f}; // healthy linear gradient (T_I-T_O = 6 C <=
-                                    // 7 C, T_avg = 89 C in [85..100 C])
+      70.0f, 79.0f,
+      76.0f}; // T_M=79 vs (70+76)/2=73 -> +6.0 C domed -> lower cold psi
+  setup.lastTempsOmiC[1] = {
+      72.0f, 68.0f, 78.0f}; // T_M=68 vs 75 -> -7.0 C cupped -> raise cold psi
+  setup.lastTempsOmiC[2] = {
+      72.0f, 75.0f, 78.0f}; // flat crown (dTp = 0 C) at 27.4 psi inside GR86 60-85 C window
   setup.lastTempsOmiC[3] = {
-      98.0f, 102.0f, 106.0f}; // qualifying peak (>100 C, T_I-T_O = 8 C > 7 C)
+      84.0f, 88.0f, 92.0f}; // qualifying peak (85-92 C, T_I-T_O = 8 C > 7 C)
 
   rb::StintValidationResult emptyStint{};
   const auto summary = rb::AnalyzeTireDiagnostics(setup, emptyStint);
 
-  REQUIRE(summary.corners[0].recommendedColdPsi == Catch::Approx(23.2f));
+  REQUIRE_FALSE(summary.usingEmpiricalCalibration);
+  REQUIRE(summary.corners[0].recommendedColdPsi < 27.0f);
+  REQUIRE(summary.corners[0].recommendedColdPsi >= rb::gr86::kMinColdTirePressurePsi);
   REQUIRE(summary.corners[0].pressureStatus ==
           rb::TirePressureStatus::OverInflated);
-  REQUIRE(summary.corners[1].recommendedColdPsi == Catch::Approx(26.5f));
+  REQUIRE(summary.corners[1].recommendedColdPsi > 25.0f);
   REQUIRE(summary.corners[1].pressureStatus ==
           rb::TirePressureStatus::UnderInflated);
+  // Flat crown at 27.4 psi stays Optimal and keeps 25.0 psi cold (does NOT
+  // blindly force 30.0 psi!)
+  REQUIRE(summary.corners[2].recommendedColdPsi == Catch::Approx(25.0f));
   REQUIRE(summary.corners[2].pressureStatus == rb::TirePressureStatus::Optimal);
   REQUIRE(summary.corners[2].camberStatus == rb::TireCamberStatus::Optimal);
   REQUIRE(summary.corners[2].hasSmoothLinearGradient);
   REQUIRE(summary.corners[2].tempBandStatus ==
           rb::TireTempBandStatus::Optimal85To100C);
-  REQUIRE(summary.corners[2].idealMiddleTempC == Catch::Approx(89.0f));
+  REQUIRE(summary.corners[2].idealMiddleTempC == Catch::Approx(75.0f));
   REQUIRE(summary.corners[3].camberStatus ==
           rb::TireCamberStatus::ExcessiveNegative);
   REQUIRE(summary.corners[3].tempBandStatus ==
           rb::TireTempBandStatus::QualifyingPeak100To105C);
+
+  // When an empirical Pressure Sweep calibration IS provided, target exact
+  // calibrated hot pressure
+  rb::TireCalibrationProfile cal{};
+  cal.targetHotPsiFront = 27.0f;
+  cal.targetHotPsiRear = 26.8f;
+  cal.isCalibrated = true;
+  const auto calSummary =
+      rb::AnalyzeTireDiagnostics(setup, emptyStint, nullptr, &cal);
+  REQUIRE(calSummary.usingEmpiricalCalibration);
+  REQUIRE(calSummary.corners[0].recommendedColdPsi ==
+          Catch::Approx(rb::gr86::kMinColdTirePressurePsi).margin(0.1f)); // 27.0 + (27.0 - 29.5) = 24.5 -> clamped to 172 kPa (24.95 psi) legal floor!
+
+  // Verify 172 kPa (25.0 psi) floor when BOTH front tires start at minimum cold pressure (no sweep)
+  rb::gr86::GarageSetup minSetup{};
+  minSetup.startingColdPsi = {rb::gr86::kMinColdTirePressurePsi, rb::gr86::kMinColdTirePressurePsi,
+                              rb::gr86::kMinColdTirePressurePsi, rb::gr86::kMinColdTirePressurePsi};
+  minSetup.lastHotPsi = {27.6f, 26.4f, 25.8f, 24.8f}; // FL 190 kPa vs FR 182 kPa
+  const auto minSummary = rb::AnalyzeTireDiagnostics(minSetup, emptyStint);
+  for (std::size_t c = 0; c < 4; ++c) {
+    REQUIRE(minSummary.corners[c].recommendedColdPsi >= rb::gr86::kMinColdTirePressurePsi - 0.01f);
+  }
+  // FL stays at 172 kPa minimum (delta = 0), FR raises to equalize hot pressure at FL's 27.6 psi
+  REQUIRE(minSummary.corners[0].coldDeltaPsi == Catch::Approx(0.0f).margin(0.05f));
+  REQUIRE(minSummary.corners[1].recommendedColdPsi > rb::gr86::kMinColdTirePressurePsi + 0.8f);
 }
 
 TEST_CASE("Deterministic GR86 setup matrix handles all 9 dynamic scenarios",
@@ -214,13 +249,13 @@ TEST_CASE("Deterministic GR86 setup matrix handles all 9 dynamic scenarios",
     REQUIRE(rep.proposedSetup.rearArbSetting == 1);
   }
 
-  // 5. Power Oversteer -> soften Rear Spring Rate
+  // 5. Power Oversteer -> soften Rear Spring Rate (discrete GR86 ladder 61 -> 53 N/mm)
   {
     const auto lap = MakeSyntheticHandlingLap(1, 96.0f, 95.0f, 85.0f, 0.0f,
                                               20.0f, 0.62f, 0.85f, 0.25f, 0.0f);
     const auto rep = rb::DiagnoseGr86Setup(MakeStintRecordingFromTemplate(lap));
     REQUIRE(HasComponent(rep, "Rear Spring Rate"));
-    REQUIRE(rep.proposedSetup.rearSpringRateNmm < 43.8f);
+    REQUIRE(rep.proposedSetup.rearSpringRateNmm == Catch::Approx(53.0f));
   }
 
   // 6. Push on Exit -> stiffen Front Rebound Stiffness
@@ -258,15 +293,18 @@ TEST_CASE("Deterministic GR86 setup matrix handles all 9 dynamic scenarios",
 
   // 9. Endurance Long Stint Thermal Overpressure + Fuel Nose Weight Drift
   {
-    rb::SyntheticGr86Source src(rb::SyntheticScenario::EnduranceStint12Laps,
-                                191, 3660.0f);
-    const auto rec = src.GenerateRecording();
+    rb::test_fixtures::TestTelemetryFixtureSource src(
+        rb::test_fixtures::FixtureProfile::EnduranceStint12Laps, 191, 3660.0f);
+    auto rec = src.GenerateRecording();
+    rec.metadata.setup.startingColdPsi = {27.0f, 27.0f, 27.0f, 27.0f};
     const auto rep = rb::DiagnoseGr86Setup(rec);
     REQUIRE(rep.validForSetupWork);
     REQUIRE(rep.stint.classification == rb::StintClassification::RaceStint);
     REQUIRE(HasComponent(rep, "Cold Tire Pressure"));
     REQUIRE(rep.proposedSetup.startingColdPsi[0] <
             rec.metadata.setup.startingColdPsi[0]);
+    REQUIRE(rep.proposedSetup.startingColdPsi[0] >=
+            rb::gr86::kMinColdTirePressurePsi - 0.01f);
     REQUIRE_FALSE(rep.warnings.empty());
   }
 }
@@ -380,12 +418,11 @@ TEST_CASE("Deterministic GR86 engine computes quantitative camber, rear bump, "
   REQUIRE(HasComponent(rep, "Rear Bump Stiffness"));
   REQUIRE(HasComponent(rep, "Rear Spring Perch Offset"));
   REQUIRE(HasComponent(rep, "Front Camber"));
-  REQUIRE(HasComponent(rep, "Rear Camber"));
+  REQUIRE_FALSE(HasComponent(rep, "Rear Camber")); // GR86 iRacing garage has NO Rear Camber adjustment
   REQUIRE(rep.proposedSetup.frontReboundClicks > 0);
   REQUIRE(rep.proposedSetup.rearBumpClicks < 0);
   REQUIRE(rep.proposedSetup.rearSpringPerchOffsetMm < 0.0f);
   REQUIRE(rep.proposedSetup.frontCamberDeg == Catch::Approx(-3.0f));
-  REQUIRE(rep.proposedSetup.rearCamberDeg == Catch::Approx(-2.6f));
   REQUIRE(rep.proposedSetup.crossWeightPct == Catch::Approx(50.0f));
 
   // Systemic analysis & all 6 garage section assessments must be populated
@@ -401,15 +438,21 @@ TEST_CASE("Deterministic GR86 engine computes quantitative camber, rear bump, "
   }
 }
 
-TEST_CASE("Damper histogram asymmetry (-3.1% FL), Front/Rear Toe, and Brakes/ABS/TC generate concrete proposals", "[phase3][setup][histogram][toe][brakes]") {
-  auto lap = MakeSyntheticHandlingLap(1, 96.0f, 95.0f, 0.0f, 88.0f, 75.0f, 0.14f, 0.85f, -0.55f, -1.5f);
+TEST_CASE("Damper histogram asymmetry (-3.1% FL), Front/Rear Toe, and "
+          "Brakes/ABS/TC generate concrete proposals",
+          "[phase3][setup][histogram][toe][brakes]") {
+  auto lap = MakeSyntheticHandlingLap(1, 96.0f, 95.0f, 0.0f, 88.0f, 75.0f,
+                                      0.14f, 0.85f, -0.55f, -1.5f);
   for (std::size_t i = 0; i < lap.size(); ++i) {
-    lap.absActive[i] = (i % 2 == 0) ? 1.0f : 0.0f; // 50% ABS active during braking
-    // Front damper: 62/120 low-speed rebound (-10 mm/s) vs 58/120 low-speed bump (+10 mm/s) -> asymmetry ~= -3.3%
+    lap.absActive[i] =
+        (i % 2 == 0) ? 1.0f : 0.0f; // 50% ABS active during braking
+    // Front damper: 62/120 low-speed rebound (-10 mm/s) vs 58/120 low-speed
+    // bump (+10 mm/s) -> asymmetry ~= -3.3%
     const float fv = (i < 62) ? -10.0f : 10.0f;
     lap.flShockVelMmS[i] = fv;
     lap.frShockVelMmS[i] = fv;
-    // Rear damper: 61/120 bump vs 59/120 rebound -> asymmetry ~= +1.6% (inside +/-2.5% band)
+    // Rear damper: 61/120 bump vs 59/120 rebound -> asymmetry ~= +1.6% (inside
+    // +/-2.5% band)
     const float rv = (i < 61) ? 10.0f : -10.0f;
     lap.rlShockVelMmS[i] = rv;
     lap.rrShockVelMmS[i] = rv;
@@ -424,7 +467,8 @@ TEST_CASE("Damper histogram asymmetry (-3.1% FL), Front/Rear Toe, and Brakes/ABS
   const auto rec = MakeStintRecordingFromTemplate(lap, setup);
   const auto rep = rb::DiagnoseGr86Setup(rec);
 
-  // Damper histogram fine-tuning must catch FL ~-3.3% asymmetry and adjust Front Rebound +1 clic
+  // Damper histogram fine-tuning must catch FL ~-3.3% asymmetry and adjust
+  // Front Rebound +1 clic
   REQUIRE(rep.balance.frontDamperAsymRatio < -0.025f);
   REQUIRE(std::fabs(rep.balance.rearDamperAsymRatio) < 0.025f);
   REQUIRE(HasComponent(rep, "Front Rebound Stiffness"));
@@ -438,10 +482,205 @@ TEST_CASE("Damper histogram asymmetry (-3.1% FL), Front/Rear Toe, and Brakes/ABS
 
   // Brakes & In-Car Dials (F8) proposals
   REQUIRE(HasComponent(rep, "Brake Pads"));
-  REQUIRE(rep.proposedSetup.brakePads == rb::gr86::BrakePadCompound::LowFriction);
+  REQUIRE(rep.proposedSetup.brakePads ==
+          rb::gr86::BrakePadCompound::LowFriction);
   REQUIRE(HasComponent(rep, "ABS Setting"));
   REQUIRE(rep.proposedSetup.absSetting == 1);
   REQUIRE(HasComponent(rep, "TC Setting"));
   REQUIRE(rep.proposedSetup.tcSetting == 1);
   REQUIRE(rep.proposedSetup.brakeBiasPct == Catch::Approx(50.0f));
+}
+
+TEST_CASE("P0 GR86 physics: real YAML clicks/wing/dials/bump-rubber, signed countersteer, static shock offset, and surface dT/dt",
+          "[phase3][gr86][p0]") {
+  // 1. Real iRacing GR86 SessionInfo YAML format
+  const std::string realYaml = R"(
+WeekendInfo:
+  TrackID: 253
+  TrackDisplayName: Nurburgring Grand-Prix-Strecke
+  TrackLength: 3.63 km
+DriverInfo:
+  DriverCarIdx: 0
+  DriverCarFuelKgPerLtr: 0.750
+  Drivers:
+    - CarIdx: 0
+      CarPath: toyotagr86
+      CarScreenName: Toyota GR86
+CarSetup:
+  Chassis:
+    Front:
+      ArbSize: Stiff
+      ArbSetting: 3
+      BumpRubberLength: 0.025
+      ToeIn: -1.5 mm
+      CrossWeight: 50.2%
+      NoseWeight: 54.5%
+    InCarDials:
+      BrakePressureBias: 50.0%
+      BrakePads: High friction
+      AbsSetting: 1 (ABS)
+      TcSetting: 0 (TC)
+    LeftFront:
+      SpringRate: 78 N/mm
+      BumpStiffness: +6 clicks
+      ReboundStiffness: +22 clicks
+      Camber: -4.0 deg
+      SpringPerchOffset: 116.0 mm
+    RightFront:
+      SpringPerchOffset: 120.0 mm
+    LeftRear:
+      SpringRate: 98 N/mm
+      BumpStiffness: +5 clicks
+      ReboundStiffness: +28 clicks
+      ToeIn: +1.0 mm
+      SpringPerchOffset: 121.5 mm
+    Rear:
+      ArbSize: Soft
+      ArbSetting: 2
+      WingSetting: 5
+      FuelLevel: 21.3 L
+)";
+  const auto metaRes = rb::ParseSessionInfoYaml(realYaml);
+  REQUIRE(metaRes.has_value());
+  const auto& meta = metaRes.value();
+  REQUIRE(meta.isToyotaGr86);
+  REQUIRE(meta.fuelKgPerLtr == Catch::Approx(0.750f));
+  REQUIRE(meta.setup.frontBumpRubberLengthMm == Catch::Approx(25.0f));
+  REQUIRE(meta.setup.frontBumpClicks == 6);
+  REQUIRE(meta.setup.frontReboundClicks == 22);
+  REQUIRE(meta.setup.rearBumpClicks == 5);
+  REQUIRE(meta.setup.rearReboundClicks == 28);
+  REQUIRE(meta.setup.frontSpringRateNmm == Catch::Approx(78.0f));
+  REQUIRE(meta.setup.rearSpringRateNmm == Catch::Approx(98.0f));
+  REQUIRE(meta.setup.rearWingAngle == rb::gr86::RearWingAngle::Deg5);
+  REQUIRE(meta.setup.brakePads == rb::gr86::BrakePadCompound::HighFriction);
+  REQUIRE(meta.setup.absSetting == 1);
+  REQUIRE(meta.setup.tcSetting == 0);
+
+  // 2. Signed Ackermann gradient (counter-steering must be negative = oversteer),
+  //    static shock deflection offset (~80 mm straight line -> NO 100% false positive),
+  //    and surface dT/dt when carcass is frozen at 47.39 C.
+  rb::LapTelemetryData lap{};
+  lap.lapNumber = 1;
+  lap.isValid = true;
+  lap.hasSurfaceTempData = true;
+  for (int i = 0; i < 60; ++i) {
+    const bool inStraight = (i < 30);
+    lap.sampleTimeSec.push_back(static_cast<float>(i) / 60.0f);
+    lap.lapDistMeters.push_back(static_cast<float>(i) * 2.0f);
+    lap.lapDistPct.push_back(static_cast<float>(i) / 60.0f);
+    lap.speedKmh.push_back(120.0f);
+    lap.throttlePct.push_back(inStraight ? 100.0f : 60.0f);
+    lap.brakePct.push_back(0.0f);
+    // Counter-steering in a left turn: yawRate = +0.40 rad/s, steeringWheelAngle = -45 deg
+    lap.yawRateRadS.push_back(inStraight ? 0.0f : 0.40f);
+    lap.latAccelG.push_back(inStraight ? 0.0f : 0.90f);
+    lap.longAccelG.push_back(0.0f);
+    lap.steerAngleDeg.push_back(inStraight ? 0.0f : -45.0f);
+    lap.velocityXMs.push_back(120.0f / 3.6f);
+    lap.velocityYMs.push_back(0.0f);
+    // Real .ibt-scale shockDefl: 80 mm static on straight, 90 mm in corner (< 80 + 15 mm bumpstopGap)
+    lap.flShockDeflMm.push_back(inStraight ? 80.0f : 90.0f);
+    lap.frShockDeflMm.push_back(inStraight ? 80.0f : 90.0f);
+    lap.rlShockDeflMm.push_back(80.0f);
+    lap.rrShockDeflMm.push_back(80.0f);
+    lap.flShockVelMmS.push_back(0.0f);
+    lap.frShockVelMmS.push_back(0.0f);
+    lap.rlShockVelMmS.push_back(0.0f);
+    lap.rrShockVelMmS.push_back(0.0f);
+    for (std::size_t c = 0; c < 4; ++c) {
+      lap.tireCarcassMiddleTempC[c].push_back(47.39f); // Frozen carcass like real GR86 .ibt
+      lap.tireSurfaceMiddleTempC[c].push_back(inStraight ? 50.0f : 50.0f + static_cast<float>(i - 30) * 0.10f);
+      lap.tireHotPressurePsi[c].push_back(26.5f);
+      lap.wheelSpeedMs[c].push_back(120.0f / 3.6f);
+    }
+  }
+  const auto math = rb::ComputeMathChannels(lap, meta.setup);
+  // Dynamic compression is 90 - 80 = 10 mm < bumpstopGap (40 - 25 = 15 mm) -> ZERO false bumpstop hits!
+  REQUIRE(math.maxFrontBumpstopPenetrationMm == Catch::Approx(0.0f));
+  REQUIRE(math.bumpstopContactPctOfLap == Catch::Approx(0.0f));
+  // Counter-steering produces negative understeerGradientDeg (oversteer)
+  REQUIRE(math.understeerGradientDeg[45] < -2.0f);
+  // Surface dT/dt fallback detects live cornering heating (~6 C/s) even though carcass is frozen
+  REQUIRE(math.maxFrontThermalRateCS > 1.0f);
+
+  // 3. Discrete GR86 spring stepping never downgrades 78 N/mm front to 70 N/mm when stiffening
+  REQUIRE(rb::gr86::StepFrontSpringRateNmm(78.0f, +1) == Catch::Approx(78.0f));
+  REQUIRE(rb::gr86::StepFrontSpringRateNmm(70.0f, +1) == Catch::Approx(78.0f));
+  REQUIRE(rb::gr86::StepRearSpringRateNmm(98.0f, -1) == Catch::Approx(70.0f));
+}
+
+TEST_CASE("P1 60Hz GR86 channels: real ride heights, splitter clearance, ABS cut %, and FFB front-tire saturation",
+          "[phase3][gr86][p1]") {
+  rb::LapTelemetryData lap{};
+  lap.lapNumber = 1;
+  lap.isValid = true;
+  lap.hasRideHeightData = true;
+  lap.hasBrakeAbsCutData = true;
+  lap.hasSteeringTorqueData = true;
+
+  for (int i = 0; i < 60; ++i) {
+    const bool inStraight = (i < 25);
+    const bool inBrake = (i >= 25 && i < 40);
+    lap.sampleTimeSec.push_back(static_cast<float>(i) / 60.0f);
+    lap.lapDistMeters.push_back(static_cast<float>(i) * 2.5f);
+    lap.lapDistPct.push_back(static_cast<float>(i) / 60.0f);
+    lap.speedKmh.push_back(inStraight ? 150.0f : 95.0f);
+    lap.throttlePct.push_back(inStraight ? 100.0f : 15.0f);
+    lap.brakePct.push_back(inBrake ? 96.0f : 0.0f);
+    lap.absActive.push_back(inBrake ? 1.0f : 0.0f);
+    lap.latAccelG.push_back(inStraight ? 0.0f : (inBrake ? 0.1f : 0.95f));
+    lap.longAccelG.push_back(inBrake ? -1.0f : 0.0f);
+    // In cornering (i >= 40), driver keeps adding lock (25 -> 60 deg) while FFB torque drops (10 -> 6 N*m)
+    const float steer = (i >= 40) ? (25.0f + static_cast<float>(i - 40) * 2.0f) : 0.0f;
+    const float ffbTq = (i >= 40) ? std::max(5.5f, 11.0f - static_cast<float>(i - 40) * 0.45f) : 1.0f;
+    lap.steerAngleDeg.push_back(steer);
+    lap.yawRateRadS.push_back(inStraight ? 0.0f : 0.35f);
+    lap.velocityXMs.push_back(lap.speedKmh.back() / 3.6f);
+    lap.velocityYMs.push_back(0.0f);
+    lap.flShockDeflMm.push_back(80.0f);
+    lap.frShockDeflMm.push_back(80.0f);
+    lap.rlShockDeflMm.push_back(65.0f);
+    lap.rrShockDeflMm.push_back(65.0f);
+    lap.flShockVelMmS.push_back(0.0f);
+    lap.frShockVelMmS.push_back(0.0f);
+    lap.rlShockVelMmS.push_back(0.0f);
+    lap.rrShockVelMmS.push_back(0.0f);
+
+    // Real 60Hz ride heights: Front 92 mm, Rear 100 mm -> +8 mm dynamic rake; splitter dips to 3.5 mm under braking
+    lap.rideHeightMm[0].push_back(92.0f);
+    lap.rideHeightMm[1].push_back(92.0f);
+    lap.rideHeightMm[2].push_back(100.0f);
+    lap.rideHeightMm[3].push_back(100.0f);
+    lap.splitterRideHeightMm.push_back(inBrake ? 3.5f : 58.0f);
+    lap.brakeAbsCutPct.push_back(inBrake ? 42.0f : 0.0f);
+    lap.steeringWheelTorqueNm.push_back(ffbTq);
+    for (std::size_t c = 0; c < 4; ++c) {
+      lap.brakeLinePressBar[c].push_back(inBrake ? 65.0f : 0.0f);
+    }
+  }
+
+  rb::gr86::GarageSetup setup{};
+  const auto math = rb::ComputeMathChannels(lap, setup);
+  REQUIRE(math.hasRideHeightMetrics);
+  REQUIRE(math.meanDynamicRakeMm == Catch::Approx(8.0f));
+  REQUIRE(math.minSplitterRideHeightMm == Catch::Approx(3.5f));
+  REQUIRE(math.splitterBottomingDetected);
+  REQUIRE(math.hasBrakeAbsCutMetrics);
+  REQUIRE(math.maxBrakeAbsCutPct == Catch::Approx(42.0f));
+  REQUIRE(math.meanBrakeAbsCutPctWhenActive == Catch::Approx(42.0f));
+  REQUIRE(math.hasSteeringTorqueMetrics);
+  REQUIRE(math.peakSteeringTorqueNm == Catch::Approx(11.0f));
+  REQUIRE(math.frontTireTorqueDropoffPct > 25.0f);
+
+  // Verify platform-based Spring Rate rules: splitter bottoming stiffens Front Spring Rate (61 -> 70 N/mm)
+  rb::TelemetryRecording rec{};
+  rec.metadata.track = {253, "Nurburgring", "Sprint", 3630.0f, 25.0f, 20.0f};
+  rec.metadata.isToyotaGr86 = true;
+  rec.metadata.setup.frontSpringRateNmm = 61.0f;
+  rec.metadata.setup.rearSpringRateNmm = 53.0f;
+  rec.laps.push_back(lap);
+  const auto rep = rb::DiagnoseGr86Setup(rec, nullptr, 0);
+  REQUIRE(HasComponent(rep, "Front Spring Rate"));
+  REQUIRE(rep.proposedSetup.frontSpringRateNmm == Catch::Approx(70.0f));
 }

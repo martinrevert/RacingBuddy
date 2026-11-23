@@ -57,6 +57,7 @@ private:
     std::size_t currentLapSampleCount_ = 0;
     int32_t currentLapNumber_ = -1;
     float currentLapStartTimeSec_ = 0.0f;
+    bool lapTimerFreezeCleared_ = false;
 
     GhostManager ghostManager_;
     CoachingEngine coachingEngine_;

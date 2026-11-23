@@ -1,4 +1,6 @@
 #include "analysis/setup_diagnostics.hpp"
+#include "analysis/empirical_lab.hpp"
+#include "core/i18n.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +37,7 @@ constexpr float kRadToDeg = 57.2957795f;
 
 [[nodiscard]] std::string FormatClicksVal(int clicks) {
   char buf[32];
-  std::snprintf(buf, sizeof(buf), "%+d clics", clicks);
+  std::snprintf(buf, sizeof(buf), IsEnglishActive() ? "%+d clicks" : "%+d clics", clicks);
   return buf;
 }
 
@@ -152,9 +154,10 @@ constexpr float kRadToDeg = 57.2957795f;
   const float dFrontCamber = prop.frontCamberDeg - cur.frontCamberDeg; // more negative (-) -> more front grip -> less understeer
   const float dRearCamber = prop.rearCamberDeg - cur.rearCamberDeg;   // more negative (-) -> more rear grip -> more understeer
 
-  // Phase 0: Entrada (Braking & Turn-in)
+  const bool en = IsEnglishActive();
+  // Phase 0: Entry (Braking & Turn-in)
   auto& pEntry = sys.phases[0];
-  pEntry.phaseName = "Entrada (Frenada/Turn-in)";
+  pEntry.phaseName = en ? "Entry (Braking/Turn-in)" : "Entrada (Frenada/Turn-in)";
   pEntry.measuredUndersteerPct = bal.entryUndersteerPct;
   pEntry.measuredOversteerPct = bal.entryOversteerPct;
   pEntry.barsShiftPct = dFrontArbK * 0.25f - dRearArbK * 0.20f;
@@ -167,9 +170,9 @@ constexpr float kRadToDeg = 57.2957795f;
   pEntry.netCombinedShiftPct = pEntry.barsShiftPct + pEntry.springsShiftPct + pEntry.perchRakeShiftPct +
                                pEntry.bumpstopShiftPct + pEntry.dampersShiftPct + pEntry.alignmentAeroShiftPct;
 
-  // Phase 1: Apoyo Medio (Mid-Corner Roll / % RSD)
+  // Phase 1: Mid-Corner Roll / % RSD
   auto& pMid = sys.phases[1];
-  pMid.phaseName = "Apoyo Medio (Vertice)";
+  pMid.phaseName = en ? "Mid-Corner (Apex)" : "Apoyo Medio (Vertice)";
   pMid.measuredUndersteerPct = bal.midCornerPushPct;
   pMid.measuredOversteerPct = bal.midCornerLoosePct;
   pMid.barsShiftPct = dFrontArbK * 0.55f - dRearArbK * 0.55f;
@@ -181,9 +184,9 @@ constexpr float kRadToDeg = 57.2957795f;
   pMid.netCombinedShiftPct = pMid.barsShiftPct + pMid.springsShiftPct + pMid.perchRakeShiftPct +
                              pMid.bumpstopShiftPct + pMid.dampersShiftPct + pMid.alignmentAeroShiftPct;
 
-  // Phase 2: Salida (On-Throttle Exit)
+  // Phase 2: Corner Exit (On-Throttle)
   auto& pExit = sys.phases[2];
-  pExit.phaseName = "Salida (Aceleracion)";
+  pExit.phaseName = en ? "Exit (Throttle)" : "Salida (Aceleracion)";
   pExit.measuredUndersteerPct = bal.pushOnExitPct;
   pExit.measuredOversteerPct = bal.powerOversteerPct;
   pExit.barsShiftPct = dFrontArbK * 0.25f - dRearArbK * 0.45f;
@@ -196,9 +199,9 @@ constexpr float kRadToDeg = 57.2957795f;
   pExit.netCombinedShiftPct = pExit.barsShiftPct + pExit.springsShiftPct + pExit.perchRakeShiftPct +
                               pExit.bumpstopShiftPct + pExit.dampersShiftPct + pExit.alignmentAeroShiftPct;
 
-  // Phase 3: Alta Velocidad Aero (>125 km/h)
+  // Phase 3: High-Speed Aero (>125 km/h)
   auto& pAero = sys.phases[3];
-  pAero.phaseName = "Alta Velocidad (>125 km/h)";
+  pAero.phaseName = en ? "High-Speed (>125 km/h)" : "Alta Velocidad (>125 km/h)";
   pAero.measuredUndersteerPct = bal.aeroUndersteerPct;
   pAero.measuredOversteerPct = bal.aeroRearInstabilityPct;
   pAero.barsShiftPct = dFrontArbK * 0.30f - dRearArbK * 0.30f;
@@ -217,15 +220,17 @@ constexpr float kRadToDeg = 57.2957795f;
       sys.hasStackingRisk = true;
       ph.coordinationNote =
           (ph.netCombinedShiftPct < 0.0f)
-              ? "Acumulacion fuerte hacia ROTACION: aplicar Paso 1 (Barras/Tope) y probar antes de sumar Muelles/Perch."
-              : "Acumulacion fuerte hacia ESTABILIDAD/SUBVIRAJE: aplicar Paso 1 y validar antes de sumar todos los cambios.";
+              ? Tr("Acumulacion fuerte hacia ROTACION: aplicar Paso 1 (Barras/Tope) y probar antes de sumar Muelles/Perch.",
+                   "Strong stacking toward ROTATION: apply Step 1 (ARBs/Bumpstop) and track-test before adding Springs/Perch.")
+              : Tr("Acumulacion fuerte hacia ESTABILIDAD/SUBVIRAJE: aplicar Paso 1 y validar antes de sumar todos los cambios.",
+                   "Strong stacking toward STABILITY/UNDERSTEER: apply Step 1 and validate before stacking all changes.");
     } else if (std::fabs(ph.netCombinedShiftPct) >= 2.0f) {
       ph.coordinationNote =
           (ph.netCombinedShiftPct < 0.0f)
-              ? "Cambio neto coordinado hacia mayor rotacion."
-              : "Cambio neto coordinado hacia mayor estabilidad.";
+              ? Tr("Cambio neto coordinado hacia mayor rotacion.", "Coordinated net shift toward stronger rotation.")
+              : Tr("Cambio neto coordinado hacia mayor estabilidad.", "Coordinated net shift toward higher stability.");
     } else {
-      ph.coordinationNote = "Equilibrado (sin desplazamiento excesivo).";
+      ph.coordinationNote = Tr("Equilibrado (sin desplazamiento excesivo).", "Balanced (no excessive shift).");
     }
   }
 
@@ -233,24 +238,30 @@ constexpr float kRadToDeg = 57.2957795f;
   if (cur.frontArbSize == gr86::FrontArbSize::Stiff && cur.frontArbSetting == 1 &&
       cur.rearArbSize == gr86::RearArbSize::Soft && cur.rearArbSetting == 2) {
     sys.hasCrossSubsystemConflict = true;
-    sys.systemicNotes.push_back(
-        "Compensacion cruzada en Barras actuales: Front ARB Stiff 1 (subviraje maximo) pelea contra Rear ARB Soft 2 (sobreviraje). Considera ablandar ambas en conjunto para ganar agarre mecanico total.");
+    sys.systemicNotes.push_back(Tr(
+        "Compensacion cruzada en Barras actuales: Front ARB Stiff 1 (subviraje maximo) pelea contra Rear ARB Soft 2 (sobreviraje). Considera ablandar ambas en conjunto para ganar agarre mecanico total.",
+        "Crossed ARB opposition: Front ARB Stiff 1 (max push) fights against Rear ARB Soft 2 (max loose). Consider softening both together for higher total mechanical grip."));
   }
   if (bal.maxFrontBumpstopMm > 1.5f && cur.frontSpringRateNmm <= 50.0f && cur.frontBumpRubberLengthMm >= 22.0f) {
     sys.hasCrossSubsystemConflict = true;
-    sys.systemicNotes.push_back(
-        "Conflicto Muelle-Tope delantero: Front Spring Rate blando combinado con Bump Rubber largo provoca apoyo brusco en goma y subviraje subito en mitad de curva.");
+    sys.systemicNotes.push_back(Tr(
+        "Conflicto Muelle-Tope delantero: Front Spring Rate blando combinado con Bump Rubber largo provoca apoyo brusco en goma y subviraje subito en mitad de curva.",
+        "Front spring/bumpstop conflict: soft Front Spring Rate combined with long Bump Rubber triggers abrupt rubber contact and sudden mid-corner snap understeer."));
   }
   if (sys.hasStackingRisk) {
-    sys.systemicNotes.push_back(
-        "Guia de aplicacion gradual (Paso 1 -> Paso 2): varias secciones suman efecto en la misma direccion. Aplica primero los cambios primarios (Tope/Barras/Presiones), da 3 vueltas limpias y luego aplica amortiguadores/Perch Offset solo si aun falta ajuste.");
+    sys.systemicNotes.push_back(Tr(
+        "Guia de aplicacion gradual (Paso 1 -> Paso 2): varias secciones suman efecto en la misma direccion. Aplica primero los cambios primarios (Tope/Barras/Presiones), da 3 vueltas limpias y luego aplica amortiguadores/Perch Offset solo si aun falta ajuste.",
+        "Staged test plan (Step 1 -> Step 2): multiple sections push in the same direction. Apply primary changes first (Bumpstop/ARBs/Pressures), run 3 clean laps, then apply dampers/Perch Offset only if needed."));
   }
   if (std::fabs(sys.staticRakeDeltaMm) >= 0.4f) {
-    char buf[192];
+    char buf[220];
     std::snprintf(buf, sizeof(buf),
-                  "Acoplamiento de Alturas/Rake: el conjunto de Muelles y Perch Offsets varia el Rake estatico en %s (%s) manteniendo Cross Weight en 50.0%%.",
+                  en ? "Ride-Height / Rake Coupling: Springs and Perch Offsets shift static Rake by %s (%s) while keeping Cross Weight at 50.0%%."
+                     : "Acoplamiento de Alturas/Rake: el conjunto de Muelles y Perch Offsets varia el Rake estatico en %s (%s) manteniendo Cross Weight en 50.0%%.",
                   FormatPerchDelta(sys.staticRakeDeltaMm, unitSystem).c_str(),
-                  sys.staticRakeDeltaMm > 0.0f ? "mas rake positivo / mas rotacion" : "menos rake / mas estabilidad trasera");
+                  sys.staticRakeDeltaMm > 0.0f
+                      ? Tr("mas rake positivo / mas rotacion", "more positive rake / more rotation")
+                      : Tr("menos rake / mas estabilidad trasera", "less rake / more rear stability"));
     sys.systemicNotes.push_back(buf);
   }
   return sys;
@@ -262,12 +273,14 @@ constexpr float kRadToDeg = 57.2957795f;
     const TireDiagnosticSummary& tires,
     const ChassisBalanceMetrics& bal,
     UnitSystem unitSystem) {
+  const bool en = IsEnglishActive();
   std::array<GarageSectionAssessment, 6> out{};
 
   // 0. TIRES
   {
     auto& sec = out[0];
-    sec.sectionName = "1. TIRES (Presiones y Gradiente OMI/IMO)";
+    sec.sectionName = en ? "1. TIRES (Pressures & OMI/IMO Gradient)"
+                         : "1. TIRES (Presiones y Gradiente OMI/IMO)";
     int optimalCount = 0;
     int linearCount = 0;
     for (const auto& c : tires.corners) {
@@ -278,24 +291,59 @@ constexpr float kRadToDeg = 57.2957795f;
         !tires.anyCamberOutOfWindow && !tires.anyOverheated105C) {
       sec.status = tires.anyColdTire || tires.anyRaceOver100C ? GarageSectionStatus::Attention
                                                               : GarageSectionStatus::Optimal;
-      sec.whatWorksWell = "Presiones en ventana (~" + FormatPressureValue(gr86::kTargetHotTirePressurePsi, unitSystem) +
-                          ") y " + std::to_string(linearCount) + "/4 ruedas con gradiente lineal OMI/IMO suave (T_I-T_O <= 7 C).";
-      if (tires.anyRaceOver100C) {
-        sec.whatNeedsAdjustment = "T_avg > 100 C: optimo para pico de clasificacion, pero vigilar degradacion si es carrera.";
-      } else if (tires.anyColdTire) {
-        sec.whatNeedsAdjustment = "T_avg < 85 C en alguna rueda: dar mas temperatura en vuelta de calentamiento o revisar presion.";
+      if (en) {
+        sec.whatWorksWell = tires.usingEmpiricalCalibration
+                                ? ("Pressures on calibrated target (F " + FormatPressureValue(tires.targetHotPsiFront, unitSystem) +
+                                   " / R " + FormatPressureValue(tires.targetHotPsiRear, unitSystem) +
+                                   ") and " + std::to_string(linearCount) + "/4 tires with smooth OMI/IMO gradient (T_I-T_O <= 7 C).")
+                                : ("Flat OMI/IMO crown (|dTp| <= 2 C) and " + std::to_string(linearCount) +
+                                   "/4 tires with smooth linear gradient (T_I-T_O <= 7 C).");
+        if (tires.anyRaceOver100C) {
+          sec.whatNeedsAdjustment = "T_avg above race target (" +
+                                    std::to_string(static_cast<int>(std::lround(TempCToDisplay(tires.optimalTempPeakC, unitSystem)))) +
+                                    TempUnitLabel(unitSystem) + "): monitor long-stint wear.";
+        } else if (tires.anyColdTire) {
+          sec.whatNeedsAdjustment = "T_avg below operating window (" +
+                                    std::to_string(static_cast<int>(std::lround(TempCToDisplay(tires.optimalTempMinC, unitSystem)))) +
+                                    TempUnitLabel(unitSystem) + "): run more clean laps or check cold psi.";
+        } else {
+          sec.whatNeedsAdjustment = "No urgent tire pressure adjustments required.";
+        }
       } else {
-        sec.whatNeedsAdjustment = "Ningun cambio urgente en presiones.";
+        sec.whatWorksWell = tires.usingEmpiricalCalibration
+                                ? ("Presiones en meta calibrada (Del " + FormatPressureValue(tires.targetHotPsiFront, unitSystem) +
+                                   " / Tras " + FormatPressureValue(tires.targetHotPsiRear, unitSystem) +
+                                   ") y " + std::to_string(linearCount) + "/4 ruedas con gradiente lineal OMI/IMO suave (T_I-T_O <= 7 C).")
+                                : ("Corona OMI/IMO plana (|dTp| <= 2 C) y " + std::to_string(linearCount) +
+                                   "/4 ruedas con gradiente lineal suave (T_I-T_O <= 7 C).");
+        if (tires.anyRaceOver100C) {
+          sec.whatNeedsAdjustment = "T_avg supera pico de carrera (" +
+                                    std::to_string(static_cast<int>(std::lround(TempCToDisplay(tires.optimalTempPeakC, unitSystem)))) +
+                                    TempUnitLabel(unitSystem) + "): vigilar degradacion si es carrera.";
+        } else if (tires.anyColdTire) {
+          sec.whatNeedsAdjustment = "T_avg por debajo de ventana (" +
+                                    std::to_string(static_cast<int>(std::lround(TempCToDisplay(tires.optimalTempMinC, unitSystem)))) +
+                                    TempUnitLabel(unitSystem) + "): completar mas vueltas limpias o revisar presion.";
+        } else {
+          sec.whatNeedsAdjustment = "Ningun cambio urgente en presiones.";
+        }
       }
     } else {
       sec.status = GarageSectionStatus::ActionNeeded;
-      sec.whatWorksWell = std::to_string(optimalCount) + "/4 ruedas en presion objetivo y " +
-                          std::to_string(linearCount) + "/4 con gradiente lineal centrado.";
+      sec.whatWorksWell = std::to_string(optimalCount) + (en ? "/4 tires on target psi and " : "/4 ruedas en presion objetivo y ") +
+                          std::to_string(linearCount) + (en ? "/4 with centered linear gradient." : "/4 con gradiente lineal centrado.");
       std::string act;
-      if (tires.anyThermalOverpressure) act += "Bajar presion fria en ruedas con centro mas caliente que bordes. ";
-      if (tires.anyThermalUnderpressure) act += "Subir presion fria en ruedas con centro mas frio que bordes. ";
-      if (tires.anyCamberOutOfWindow) act += "Ajustar caida para mantener T_I > T_O con T_I - T_O <= 7 C. ";
-      if (tires.anyOverheated105C) act += "Carcasa > 105 C: reducir deslizamiento o subir presion ligeramente.";
+      if (en) {
+        if (tires.anyThermalOverpressure) act += "Lower cold psi on over-inflated corners. ";
+        if (tires.anyThermalUnderpressure) act += "Raise cold psi on under-inflated corners. ";
+        if (tires.anyCamberOutOfWindow) act += "Adjust camber to keep T_I > T_O with T_I - T_O <= 7 C. ";
+        if (tires.anyOverheated105C) act += "Carcass overheating: reduce slip or check pressure.";
+      } else {
+        if (tires.anyThermalOverpressure) act += "Bajar presion fria hacia meta calibrada en ruedas pasadas de presion. ";
+        if (tires.anyThermalUnderpressure) act += "Subir presion fria hacia meta calibrada en ruedas bajas de presion. ";
+        if (tires.anyCamberOutOfWindow) act += "Ajustar caida para mantener T_I > T_O con T_I - T_O <= 7 C. ";
+        if (tires.anyOverheated105C) act += "Sobrecalentamiento de carcasa: reducir deslizamiento o revisar presion.";
+      }
       sec.whatNeedsAdjustment = act;
     }
   }
@@ -311,23 +359,27 @@ constexpr float kRadToDeg = 57.2957795f;
       sec.status = GarageSectionStatus::Optimal;
       sec.whatWorksWell = "Front ARB (" + FormatFrontArb(cur.frontArbSize, cur.frontArbSetting) +
                           "), Front Toe-in (" + FormatToeValue(cur.frontToeInMm, unitSystem) +
-                          ") y Bump Rubber (" + FormatLengthFineValue(cur.frontBumpRubberLengthMm, unitSystem) +
-                          ") en ventana; Cross Weight 50.0%.";
-      sec.whatNeedsAdjustment = "Mantener Front ARB, Front Toe-in y Bump Rubber actuales.";
+                          ") & Bump Rubber (" + FormatLengthFineValue(cur.frontBumpRubberLengthMm, unitSystem) +
+                          (en ? ") in window; Cross Weight 50.0%." : ") en ventana; Cross Weight 50.0%.");
+      sec.whatNeedsAdjustment = Tr("Mantener Front ARB, Front Toe-in y Bump Rubber actuales.",
+                                   "Keep current Front ARB, Front Toe-in, and Bump Rubber.");
     } else {
       sec.status = GarageSectionStatus::ActionNeeded;
-      sec.whatWorksWell = "Cross Weight balanceado en 50.0%.";
+      sec.whatWorksWell = Tr("Cross Weight balanceado en 50.0%.", "Cross Weight balanced at 50.0%.");
       std::string act;
       if (bumpChanged) {
-        act += "Reducir Front Bump Rubber (" + FormatLengthFineValue(cur.frontBumpRubberLengthMm, unitSystem) +
+        act += Tr("Reducir Front Bump Rubber (", "Reduce Front Bump Rubber (") +
+               FormatLengthFineValue(cur.frontBumpRubberLengthMm, unitSystem) +
                " -> " + FormatLengthFineValue(prop.frontBumpRubberLengthMm, unitSystem) + "). ";
       }
       if (arbChanged) {
-        act += "Cambiar Front ARB (" + FormatFrontArb(cur.frontArbSize, cur.frontArbSetting) +
+        act += Tr("Cambiar Front ARB (", "Change Front ARB (") +
+               FormatFrontArb(cur.frontArbSize, cur.frontArbSetting) +
                " -> " + FormatFrontArb(prop.frontArbSize, prop.frontArbSetting) + "). ";
       }
       if (toeChanged) {
-        act += "Ajustar Front Toe-in (" + FormatToeValue(cur.frontToeInMm, unitSystem) +
+        act += Tr("Ajustar Front Toe-in (", "Adjust Front Toe-in (") +
+               FormatToeValue(cur.frontToeInMm, unitSystem) +
                " -> " + FormatToeValue(prop.frontToeInMm, unitSystem) + ").";
       }
       sec.whatNeedsAdjustment = act;
@@ -337,7 +389,8 @@ constexpr float kRadToDeg = 57.2957795f;
   // 2. CHASSIS > IN-CAR DIALS
   {
     auto& sec = out[2];
-    sec.sectionName = "3. CHASSIS > IN-CAR DIALS (Frenos, ABS, TC - Caja F8)";
+    sec.sectionName = en ? "3. CHASSIS > IN-CAR DIALS (Brakes, ABS, TC - F8 Box)"
+                         : "3. CHASSIS > IN-CAR DIALS (Frenos, ABS, TC - Caja F8)";
     const bool padsChanged = (prop.brakePads != cur.brakePads);
     const bool absChanged = (prop.absSetting != cur.absSetting);
     const bool tcChanged = (prop.tcSetting != cur.tcSetting);
@@ -345,28 +398,32 @@ constexpr float kRadToDeg = 57.2957795f;
         bal.absActivePctOfBraking < 15.0f && bal.brakeOver80PctOfBraking < 25.0f &&
         bal.peakBrakingSlipRatio < 0.14f && bal.peakTractionSlipRatio < 0.12f) {
       sec.status = GarageSectionStatus::Optimal;
-      sec.whatWorksWell = "Frenada limpia (ABS activo " + std::to_string(static_cast<int>(std::lround(bal.absActivePctOfBraking))) +
-                          "%, decel max " + std::to_string(bal.peakDecelG).substr(0, 4) +
-                          " G) con ABS " + std::to_string(cur.absSetting) +
-                          " / TC " + std::to_string(cur.tcSetting) + " (Brake Bias fijo 50.0%).";
-      sec.whatNeedsAdjustment = "Mantener pastillas y diales F8 actuales.";
+      sec.whatWorksWell = Tr("Frenada limpia (ABS activo ", "Clean braking (ABS active ") +
+                          std::to_string(static_cast<int>(std::lround(bal.absActivePctOfBraking))) +
+                          (en ? "%, peak decel " : "%, decel max ") + std::to_string(bal.peakDecelG).substr(0, 4) +
+                          (en ? " G) with ABS " : " G) con ABS ") + std::to_string(cur.absSetting) +
+                          " / TC " + std::to_string(cur.tcSetting) +
+                          Tr(" (Brake Bias fijo 50.0%).", " (Brake Bias locked 50.0%).");
+      sec.whatNeedsAdjustment = Tr("Mantener pastillas y diales F8 actuales.", "Keep current pads and F8 dials.");
     } else {
       sec.status = (padsChanged || absChanged || tcChanged) ? GarageSectionStatus::ActionNeeded : GarageSectionStatus::Attention;
-      sec.whatWorksWell = "Brake Bias bloqueado en 50.0% respetado.";
+      sec.whatWorksWell = Tr("Brake Bias bloqueado en 50.0% respetado.", "50.0% locked Brake Bias preserved.");
       std::string act;
       if (padsChanged) {
         const char* pName = (prop.brakePads == gr86::BrakePadCompound::LowFriction) ? "Low Friction"
                             : (prop.brakePads == gr86::BrakePadCompound::HighFriction ? "High Friction" : "Medium Friction");
-        act += std::string("Cambiar Brake Pads a ") + pName + ". ";
+        act += std::string(Tr("Cambiar Brake Pads a ", "Switch Brake Pads to ")) + pName + ". ";
       }
       if (absChanged) {
-        act += "Cambiar ABS Setting (" + std::to_string(cur.absSetting) + " -> " + std::to_string(prop.absSetting) + ") en F8. ";
+        act += Tr("Cambiar ABS Setting (", "Change ABS Setting (") + std::to_string(cur.absSetting) + " -> " + std::to_string(prop.absSetting) + (en ? ") on F8. " : ") en F8. ");
       }
       if (tcChanged) {
-        act += "Cambiar TC Setting (" + std::to_string(cur.tcSetting) + " -> " + std::to_string(prop.tcSetting) + ") en F8. ";
+        act += Tr("Cambiar TC Setting (", "Change TC Setting (") + std::to_string(cur.tcSetting) + " -> " + std::to_string(prop.tcSetting) + (en ? ") on F8. " : ") en F8. ");
       }
       if (bal.brakeOver80PctOfBraking >= 25.0f) {
-        act += "Modular freno entre 65-80% (" + std::to_string(static_cast<int>(std::lround(bal.brakeOver80PctOfBraking))) + "% del frenado supera 80%).";
+        act += Tr("Modular freno entre 65-80% (", "Modulate braking between 65-80% (") +
+               std::to_string(static_cast<int>(std::lround(bal.brakeOver80PctOfBraking))) +
+               Tr("% del frenado supera 80%).", "% of braking exceeds 80%).");
       }
       sec.whatNeedsAdjustment = act;
     }
@@ -383,13 +440,13 @@ constexpr float kRadToDeg = 57.2957795f;
                          std::fabs(prop.frontCamberDeg - cur.frontCamberDeg) > 0.05f;
     if (!changed) {
       sec.status = GarageSectionStatus::Optimal;
-      sec.whatWorksWell = "Muelles (" + FormatSpringValue(cur.frontSpringRateNmm, unitSystem) +
-                          "), amortiguadores y caida delantera (" + FormatDegVal(cur.frontCamberDeg) +
-                          ") en ventana equilibrada en esta vuelta.";
-      sec.whatNeedsAdjustment = "Mantener esquinas delanteras sin cambios.";
+      sec.whatWorksWell = Tr("Muelles (", "Springs (") + FormatSpringValue(cur.frontSpringRateNmm, unitSystem) +
+                          Tr("), amortiguadores y caida delantera (", "), dampers & front camber (") + FormatDegVal(cur.frontCamberDeg) +
+                          Tr(") en ventana equilibrada en esta vuelta.", ") well balanced on this lap.");
+      sec.whatNeedsAdjustment = Tr("Mantener esquinas delanteras sin cambios.", "Keep front corners unchanged.");
     } else {
       sec.status = GarageSectionStatus::ActionNeeded;
-      sec.whatWorksWell = "Simetria L+R preservada para Cross Weight 50.0%.";
+      sec.whatWorksWell = Tr("Simetria L+R preservada para Cross Weight 50.0%.", "L+R symmetry preserved for 50.0% Cross Weight.");
       std::string act;
       if (std::fabs(prop.frontSpringRateNmm - cur.frontSpringRateNmm) > 0.1f)
         act += "Front Spring " + FormatSpringValue(cur.frontSpringRateNmm, unitSystem) + "->" + FormatSpringValue(prop.frontSpringRateNmm, unitSystem) + ". ";
@@ -418,15 +475,15 @@ constexpr float kRadToDeg = 57.2957795f;
                          rearToeChanged;
     if (!changed) {
       sec.status = GarageSectionStatus::Optimal;
-      sec.whatWorksWell = "Muelles (" + FormatSpringValue(cur.rearSpringRateNmm, unitSystem) +
-                          "), amortiguadores traseros (simetria baja vel " +
+      sec.whatWorksWell = Tr("Muelles (", "Springs (") + FormatSpringValue(cur.rearSpringRateNmm, unitSystem) +
+                          Tr("), amortiguadores traseros (simetria baja vel ", "), rear dampers (low-speed symmetry ") +
                           std::to_string(static_cast<int>(std::lround(bal.rearDamperAsymRatio * 100.0f))) +
-                          "%) y Rear Toe-in (" + FormatToeValue(cur.rearToeInMm, unitSystem) +
-                          ") brindan traccion y estabilidad correctas.";
-      sec.whatNeedsAdjustment = "Mantener esquinas traseras sin cambios.";
+                          "%) & Rear Toe-in (" + FormatToeValue(cur.rearToeInMm, unitSystem) +
+                          Tr(") brindan traccion y estabilidad correctas.", ") deliver solid traction & stability.");
+      sec.whatNeedsAdjustment = Tr("Mantener esquinas traseras sin cambios.", "Keep rear corners unchanged.");
     } else {
       sec.status = GarageSectionStatus::ActionNeeded;
-      sec.whatWorksWell = "Rear Toe-in positivo (>= 0 mm) respetado.";
+      sec.whatWorksWell = Tr("Rear Toe-in positivo (>= 0 mm) respetado.", "Positive Rear Toe-in (>= 0 mm) respected.");
       std::string act;
       if (std::fabs(prop.rearSpringRateNmm - cur.rearSpringRateNmm) > 0.1f)
         act += "Rear Spring " + FormatSpringValue(cur.rearSpringRateNmm, unitSystem) + "->" + FormatSpringValue(prop.rearSpringRateNmm, unitSystem) + ". ";
@@ -453,19 +510,22 @@ constexpr float kRadToDeg = 57.2957795f;
     if (!arbChanged && !wingChanged) {
       sec.status = GarageSectionStatus::Optimal;
       sec.whatWorksWell = "Rear ARB (" + FormatRearArb(cur.rearArbSize, cur.rearArbSetting) +
-                          ") y Rear Wing (" + std::to_string(static_cast<int>(cur.rearWingAngle)) +
-                          " deg) mantienen el balance aero y apoyo trasero dentro de objetivo.";
-      sec.whatNeedsAdjustment = "Mantener barra trasera y aleron actuales.";
+                          ") & Rear Wing (" + std::to_string(static_cast<int>(cur.rearWingAngle)) +
+                          Tr(" deg) mantienen el balance aero y apoyo trasero dentro de objetivo.",
+                             " deg) keep aero balance and rear support on target.");
+      sec.whatNeedsAdjustment = Tr("Mantener barra trasera y aleron actuales.", "Keep current Rear ARB and Wing.");
     } else {
       sec.status = GarageSectionStatus::ActionNeeded;
-      sec.whatWorksWell = "Carga de combustible y Nose Weight (" + std::to_string(static_cast<int>(std::lround(cur.noseWeightPct))) + "%) monitorizados.";
+      sec.whatWorksWell = Tr("Carga de combustible y Nose Weight (", "Fuel load and Nose Weight (") +
+                          std::to_string(static_cast<int>(std::lround(cur.noseWeightPct))) +
+                          Tr("%) monitorizados.", "%) tracked.");
       std::string act;
       if (arbChanged) {
-        act += "Cambiar Rear ARB (" + FormatRearArb(cur.rearArbSize, cur.rearArbSetting) +
+        act += Tr("Cambiar Rear ARB (", "Change Rear ARB (") + FormatRearArb(cur.rearArbSize, cur.rearArbSetting) +
                " -> " + FormatRearArb(prop.rearArbSize, prop.rearArbSetting) + "). ";
       }
       if (wingChanged) {
-        act += "Cambiar Rear Wing (" + std::to_string(static_cast<int>(cur.rearWingAngle)) +
+        act += Tr("Cambiar Rear Wing (", "Change Rear Wing (") + std::to_string(static_cast<int>(cur.rearWingAngle)) +
                " deg -> " + std::to_string(static_cast<int>(prop.rearWingAngle)) + " deg).";
       }
       sec.whatNeedsAdjustment = act;
@@ -523,44 +583,50 @@ ExtractPhaseMetrics(const LapTelemetryData &lap, const MathChannelsData &math) {
     const float yawAbs = std::fabs(lap.yawRateRadS[i]);
     const float slipAbs =
         (i < math.slipAngleDeg.size()) ? std::fabs(math.slipAngleDeg[i]) : 0.0f;
+    const float usGrad = (i < math.understeerGradientDeg.size())
+                             ? math.understeerGradientDeg[i]
+                             : 0.0f;
 
-    // Kinematic expected yaw rate ~= |LatAccel| / Speed
+    // Transient kinematic yaw check (a_y = V*(yaw + dBeta/dt)) combined with steady-state
+    // signed Ackermann understeer gradient (usGrad > 0 = understeer, usGrad < 0 = oversteer/countersteer)
     const float expectedYaw = SafeDivide(absLatG * 9.80665f, speedMs, 0.0f);
     const float yawRatio =
         SafeDivide(yawAbs, std::max(0.05f, expectedYaw), 1.0f);
+    const bool isUndersteer = (yawRatio < 0.88f && slipAbs > 2.0f) || (usGrad > 2.0f);
+    const bool isOversteer = (yawRatio > 1.20f) || (usGrad < -1.2f);
 
     // 1. Entry (trailing off brake while turning in)
     if (lap.brakePct[i] > 5.0f && steerAbs > 10.0f && longG < -0.15f) {
       ++entryCount;
-      if (slipAbs > 2.0f && yawRatio < 0.88f)
+      if (isUndersteer)
         m.entryUndersteerScore += 1.0f;
-      if (yawRatio > 1.22f && yawAbs > 0.30f)
+      if ((yawRatio > 1.22f && yawAbs > 0.30f) || (usGrad < -1.5f && yawAbs > 0.20f))
         m.entryOversteerScore += 1.0f;
     }
     // 2. Mid-corner (steady lateral load, low pedals)
     else if (absLatG > 0.55f && lap.brakePct[i] < 5.0f &&
              lap.throttlePct[i] < 30.0f && steerAbs > 12.0f) {
       ++midCount;
-      if (yawRatio < 0.88f && slipAbs > 2.0f)
+      if (isUndersteer)
         m.midCornerPushScore += 1.0f;
-      if (yawRatio > 1.20f)
+      if (isOversteer)
         m.midCornerLooseScore += 1.0f;
     }
     // 3. Corner exit (throttle applied while cornering)
     else if (lap.throttlePct[i] > 45.0f && absLatG > 0.50f && steerAbs > 8.0f) {
       ++exitCount;
-      if (yawRatio > 1.20f && yawAbs > 0.28f)
+      if ((yawRatio > 1.20f && yawAbs > 0.28f) || (usGrad < -1.2f && yawAbs > 0.20f))
         m.powerOversteerScore += 1.0f;
-      if (yawRatio < 0.87f && slipAbs > 2.0f)
+      if ((yawRatio < 0.87f && slipAbs > 2.0f) || (usGrad > 2.2f))
         m.pushOnExitScore += 1.0f;
     }
 
     // 4. High-speed aero (>125 km/h in corner)
     if (lap.speedKmh[i] > 125.0f && absLatG > 0.60f && steerAbs > 5.0f) {
       ++aeroCount;
-      if (yawRatio < 0.88f && slipAbs > 1.8f)
+      if ((yawRatio < 0.88f && slipAbs > 1.8f) || (usGrad > 1.8f))
         m.aeroUndersteerScore += 1.0f;
-      if (yawRatio > 1.18f)
+      if ((yawRatio > 1.18f) || (usGrad < -1.0f))
         m.aeroRearInstabilityScore += 1.0f;
     }
   }
@@ -675,8 +741,9 @@ ValidateGr86SetupProposal(const SetupChangeProposal &proposal,
 SetupDiagnosticReport
 DiagnoseGr86Setup(const TelemetryRecording &recording,
                   const TelemetryAnalysisResult *lapAnalysis,
-                                          int selectedLapIndex,
-                                          UnitSystem unitSystem) {
+                  int selectedLapIndex,
+                  UnitSystem unitSystem,
+                  const TireCalibrationProfile *calibration) {
                                             SetupDiagnosticReport report{};
                                             report.proposedSetup =
                                                 recording.metadata.setup;
@@ -733,7 +800,8 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                             report.tires =
                                                 AnalyzeTireDiagnostics(
                                                     recording.metadata.setup,
-                                                    report.stint, chosenLap);
+                                                    report.stint, chosenLap,
+                                                    calibration);
 
                                             if (chosenLap == nullptr) {
                                               report.validForSetupWork = false;
@@ -752,17 +820,16 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                 StintClassification::
                                                     InsufficientData) {
                                               report.validForSetupWork = false;
+                                              const bool en = IsEnglishActive();
                                               report.warnings.push_back(
                                                   report.stint.summaryMessage);
                                               report.warnings.push_back(
-                                                  "Analisis determinista "
-                                                  "orientativo sobre la vuelta "
-                                                  "#" +
-                                                  std::to_string(
-                                                      chosenLap->lapNumber) +
-                                                  " (completa >= 3 vueltas "
-                                                  "limpias consecutivas para "
-                                                  "validar setup de carrera).");
+                                                  en ? ("Advisory deterministic analysis on lap #" +
+                                                        std::to_string(chosenLap->lapNumber) +
+                                                        " (complete >= 3 consecutive clean laps to validate a race setup).")
+                                                     : ("Analisis determinista orientativo sobre la vuelta #" +
+                                                        std::to_string(chosenLap->lapNumber) +
+                                                        " (completa >= 3 vueltas limpias consecutivas para validar setup de carrera)."));
                                             } else {
                                               report.validForSetupWork = true;
                                             }
@@ -777,18 +844,68 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                 ExtractPhaseMetrics(refLap,
                                                                     math);
 
-                                            const float frontDamperAsym =
+                                            // Unify damper velocity histograms with Chassis, Roll & Suspension Lab
+                                            // across multi-lap stints so both views always agree on Bump/Rebound clicks.
+                                            float frontDamperAsym =
                                                 0.5f *
                                                 (math.damperHistograms[0]
                                                      .lowSpeedAsymmetryRatio +
                                                  math.damperHistograms[1]
                                                      .lowSpeedAsymmetryRatio);
-                                            const float rearDamperAsym =
+                                            float rearDamperAsym =
                                                 0.5f *
                                                 (math.damperHistograms[2]
                                                      .lowSpeedAsymmetryRatio +
                                                  math.damperHistograms[3]
                                                      .lowSpeedAsymmetryRatio);
+                                            float frontLowPct =
+                                                0.5f * ((math.damperHistograms[0].lowSpeedBumpPct +
+                                                         math.damperHistograms[0].lowSpeedReboundPct) +
+                                                        (math.damperHistograms[1].lowSpeedBumpPct +
+                                                         math.damperHistograms[1].lowSpeedReboundPct));
+                                            float frontHighPct =
+                                                0.5f * ((math.damperHistograms[0].highSpeedBumpPct +
+                                                         math.damperHistograms[0].highSpeedReboundPct) +
+                                                        (math.damperHistograms[1].highSpeedBumpPct +
+                                                         math.damperHistograms[1].highSpeedReboundPct));
+                                            float rearLowPct =
+                                                0.5f * ((math.damperHistograms[2].lowSpeedBumpPct +
+                                                         math.damperHistograms[2].lowSpeedReboundPct) +
+                                                        (math.damperHistograms[3].lowSpeedBumpPct +
+                                                         math.damperHistograms[3].lowSpeedReboundPct));
+                                            float rearHighPct =
+                                                0.5f * ((math.damperHistograms[2].highSpeedBumpPct +
+                                                         math.damperHistograms[2].highSpeedReboundPct) +
+                                                        (math.damperHistograms[3].highSpeedBumpPct +
+                                                         math.damperHistograms[3].highSpeedReboundPct));
+
+                                            const auto stintSusp =
+                                                AnalyzeStintChassisAndSuspension(recording, unitSystem);
+                                            if (recording.laps.size() > 1 && stintSusp.valid &&
+                                                stintSusp.lapsAggregated > 1) {
+                                              const float fLowCheck =
+                                                  0.5f * (stintSusp.corners[0].lowSpeedTimePct +
+                                                          stintSusp.corners[1].lowSpeedTimePct);
+                                              const float rLowCheck =
+                                                  0.5f * (stintSusp.corners[2].lowSpeedTimePct +
+                                                          stintSusp.corners[3].lowSpeedTimePct);
+                                              if (fLowCheck > 1.0f && rLowCheck > 1.0f) {
+                                                frontDamperAsym =
+                                                    0.005f * (stintSusp.corners[0].lowSpeedSymmetryPct +
+                                                              stintSusp.corners[1].lowSpeedSymmetryPct);
+                                                rearDamperAsym =
+                                                    0.005f * (stintSusp.corners[2].lowSpeedSymmetryPct +
+                                                              stintSusp.corners[3].lowSpeedSymmetryPct);
+                                                frontLowPct = fLowCheck;
+                                                frontHighPct =
+                                                    0.5f * (stintSusp.corners[0].highSpeedTimePct +
+                                                            stintSusp.corners[1].highSpeedTimePct);
+                                                rearLowPct = rLowCheck;
+                                                rearHighPct =
+                                                    0.5f * (stintSusp.corners[2].highSpeedTimePct +
+                                                            stintSusp.corners[3].highSpeedTimePct);
+                                              }
+                                            }
 
                                             report.balance.entryUndersteerPct =
                                                 m.entryUndersteerScore * 100.0f;
@@ -813,26 +930,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                 frontDamperAsym;
                                             report.balance.rearDamperAsymRatio =
                                                 rearDamperAsym;
-                                            report.balance.frontLowSpeedTimePct =
-                                                0.5f * ((math.damperHistograms[0].lowSpeedBumpPct +
-                                                         math.damperHistograms[0].lowSpeedReboundPct) +
-                                                        (math.damperHistograms[1].lowSpeedBumpPct +
-                                                         math.damperHistograms[1].lowSpeedReboundPct));
-                                            report.balance.frontHighSpeedTimePct =
-                                                0.5f * ((math.damperHistograms[0].highSpeedBumpPct +
-                                                         math.damperHistograms[0].highSpeedReboundPct) +
-                                                        (math.damperHistograms[1].highSpeedBumpPct +
-                                                         math.damperHistograms[1].highSpeedReboundPct));
-                                            report.balance.rearLowSpeedTimePct =
-                                                0.5f * ((math.damperHistograms[2].lowSpeedBumpPct +
-                                                         math.damperHistograms[2].lowSpeedReboundPct) +
-                                                        (math.damperHistograms[3].lowSpeedBumpPct +
-                                                         math.damperHistograms[3].lowSpeedReboundPct));
-                                            report.balance.rearHighSpeedTimePct =
-                                                0.5f * ((math.damperHistograms[2].highSpeedBumpPct +
-                                                         math.damperHistograms[2].highSpeedReboundPct) +
-                                                        (math.damperHistograms[3].highSpeedBumpPct +
-                                                         math.damperHistograms[3].highSpeedReboundPct));
+                                            report.balance.frontLowSpeedTimePct = frontLowPct;
+                                            report.balance.frontHighSpeedTimePct = frontHighPct;
+                                            report.balance.rearLowSpeedTimePct = rearLowPct;
+                                            report.balance.rearHighSpeedTimePct = rearHighPct;
 
                                             // Compute dedicated braking & ABS metrics directly from the analyzed lap
                                             {
@@ -901,14 +1002,12 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                             // changes.
                                             if (lapAnalysis != nullptr &&
                                                 lapAnalysis->hasEarlyThrottle) {
-                                              report.warnings.push_back(
-                                                  "Aviso de tecnica: "
-                                                  "aceleracion prematura antes "
-                                                  "del vertice detectada; "
-                                                  "corrige el gas antes de "
-                                                  "ablandar barras "
-                                                  "delanteras.");
+                                              report.warnings.push_back(Tr(
+                                                  "Aviso de tecnica: aceleracion prematura antes del vertice detectada; corrige el gas antes de ablandar barras delanteras.",
+                                                  "Technique warning: premature throttle before apex detected; fix throttle timing before softening front ARBs."));
                                             }
+
+                                            const bool en = IsEnglishActive();
 
                                             // Scenario 1: Entry Understeer
                                             // (dynamic balance OR excessive
@@ -925,27 +1024,33 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                    0.12f)
                                                       ? 2
                                                       : 1;
+                                              const int minClick = (curClicks >= 1) ? static_cast<int>(gr86::kMinDamperClicks) : -10;
                                               const int8_t nextClicks =
                                                   static_cast<int8_t>(
                                                       std::max<int>(curClicks -
                                                                         step,
-                                                                    -10));
+                                                                    minClick));
                                               report.proposedSetup
                                                   .frontBumpClicks = nextClicks;
+                                              const std::string clicksDeltaStr =
+                                                  std::to_string(nextClicks - curClicks) + (en ? " clicks" : " clics");
                                               const std::string reason =
-                                                  (m.entryUndersteerScore >
-                                                   0.12f)
-                                                      ? "Subviraje en entrada: bajar Front Bump Stiffness (" +
-                                                            std::to_string(nextClicks - curClicks) +
-                                                            " clics) ablanda la compresion y acelera la transferencia de peso al morro en frenada."
-                                                      : "Asimetria en amortiguador delantero (exceso de compresion en baja velocidad): bajar Front Bump mejora absorcion en frenada y baches.";
+                                                  (m.entryUndersteerScore > 0.12f)
+                                                      ? (en ? ("Entry understeer: lowering Front Bump Stiffness (" + clicksDeltaStr +
+                                                               ") softens compression and speeds up front weight transfer under braking.")
+                                                            : ("Subviraje en entrada: bajar Front Bump Stiffness (" +
+                                                               std::to_string(nextClicks - curClicks) +
+                                                               " clics) ablanda la compresion y acelera la transferencia de peso al morro en frenada."))
+                                                      : Tr("Asimetria en amortiguador delantero (exceso de compresion en baja velocidad): bajar Front Bump mejora absorcion en frenada y baches.",
+                                                           "Front damper asymmetry (excess low-speed compression): softening Front Bump improves braking & bump compliance.");
                                               AppendProposalIfValid(
                                                   report,
                                                   SetupChangeProposal{
                                                       "Front Bump Stiffness",
                                                       FormatClicksVal(curClicks),
                                                       FormatClicksVal(nextClicks),
-                                                      "Subir Rear Rebound (+2 clics) o ablandar Front ARB si persiste subviraje en entrada.",
+                                                      Tr("Subir Rear Rebound (+2 clics) o ablandar Front ARB si persiste subviraje en entrada.",
+                                                         "Raise Rear Rebound (+2 clicks) or soften Front ARB if entry understeer persists."),
                                                       reason,
                                                       SetupScenarioId::EntryUndersteer,
                                                       true});
@@ -954,7 +1059,7 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                 const int8_t curRearReb =
                                                     report.proposedSetup.rearReboundClicks;
                                                 const int8_t nextRearReb = static_cast<int8_t>(
-                                                    std::min<int>(curRearReb + 2, 10));
+                                                    std::min<int>(curRearReb + 2, gr86::kMaxDamperClicks));
                                                 if (nextRearReb != curRearReb) {
                                                   report.proposedSetup.rearReboundClicks = nextRearReb;
                                                   AppendProposalIfValid(
@@ -963,8 +1068,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Rear Rebound Stiffness",
                                                           FormatClicksVal(curRearReb),
                                                           FormatClicksVal(nextRearReb),
-                                                          "Verificar estabilidad en frenada fuerte.",
-                                                          "En el GR86, subir Rear Rebound (+2 clics) reduce la resistencia a la extension trasera al frenar y ayuda a rotar en entrada.",
+                                                          Tr("Verificar estabilidad en frenada fuerte.",
+                                                             "Verify stability under heavy braking."),
+                                                          Tr("En el GR86, subir Rear Rebound (+2 clics) reduce la resistencia a la extension trasera al frenar y ayuda a rotar en entrada.",
+                                                             "On GR86, raising Rear Rebound (+2 clicks) reduces rear extension resistance under braking and helps turn-in rotation."),
                                                           SetupScenarioId::EntryUndersteer,
                                                           false});
                                                 }
@@ -980,22 +1087,28 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                   report.proposedSetup.rearReboundClicks;
                                               const int step =
                                                   (m.entryOversteerScore > 0.12f) ? 2 : 1;
+                                              const int minRebClick = (curClicks >= 1) ? static_cast<int>(gr86::kMinDamperClicks) : -10;
                                               const int8_t nextClicks = static_cast<int8_t>(
-                                                  std::max<int>(curClicks - step, -10));
+                                                  std::max<int>(curClicks - step, minRebClick));
                                               report.proposedSetup.rearReboundClicks = nextClicks;
                                               const std::string reason =
                                                   (m.entryOversteerScore > 0.12f)
-                                                      ? "Sobreviraje en entrada: en el GR86, bajar Rear Rebound (" +
-                                                            std::to_string(nextClicks - curClicks) +
-                                                            " clics) aumenta la resistencia a la extension trasera y estabiliza la zaga al frenar."
-                                                      : "Extension trasera demasiado rapida en baja velocidad (histograma): bajar Rear Rebound controla el cabeceo al frenar.";
+                                                      ? (en ? ("Entry oversteer: on GR86, lowering Rear Rebound (" +
+                                                               std::to_string(nextClicks - curClicks) +
+                                                               " clicks) increases extension resistance and stabilizes the rear under braking.")
+                                                            : ("Sobreviraje en entrada: en el GR86, bajar Rear Rebound (" +
+                                                               std::to_string(nextClicks - curClicks) +
+                                                               " clics) aumenta la resistencia a la extension trasera y estabiliza la zaga al frenar."))
+                                                      : Tr("Extension trasera demasiado rapida en baja velocidad (histograma): bajar Rear Rebound controla el cabeceo al frenar.",
+                                                           "Rear low-speed rebound too fast (histogram): lowering Rear Rebound controls pitch under braking.");
                                               AppendProposalIfValid(
                                                   report,
                                                   SetupChangeProposal{
                                                       "Rear Rebound Stiffness",
                                                       FormatClicksVal(curClicks),
                                                       FormatClicksVal(nextClicks),
-                                                      "Aumentar Rear Spring Perch Offset (+1.0 mm L+R) para bajar zaga o subir Rear Toe-in (+). (Brake Bias fijo 50%).",
+                                                      Tr("Aumentar Rear Spring Perch Offset (+1.0 mm L+R) para bajar zaga o subir Rear Toe-in (+). (Brake Bias fijo 50%).",
+                                                         "Raise Rear Spring Perch Offset (+1.0 mm L+R) to lower rear or add Rear Toe-in (+). (Brake Bias locked 50%)."),
                                                       reason,
                                                       SetupScenarioId::EntryOversteer,
                                                       true});
@@ -1011,10 +1124,12 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Rear Spring Perch Offset",
                                                         FormatPerchVal(curPerch, unitSystem),
                                                         FormatPerchVal(nextPerch, unitSystem),
-                                                        "Ajustar LR y RR juntos para mantener Cross Weight en 50.0%.",
-                                                        "Aumentar Rear Spring Perch Offset (" +
-                                                            FormatPerchDelta(+1.0f, unitSystem) +
-                                                            ") baja la altura trasera, reduce rake y calma la entrada.",
+                                                        Tr("Ajustar LR y RR juntos para mantener Cross Weight en 50.0%.",
+                                                           "Adjust LR and RR equally to hold Cross Weight at 50.0%."),
+                                                        (en ? ("Increasing Rear Spring Perch Offset (" + FormatPerchDelta(+1.0f, unitSystem) +
+                                                               ") lowers rear ride height, cuts rake, and calms corner entry.")
+                                                            : ("Aumentar Rear Spring Perch Offset (" + FormatPerchDelta(+1.0f, unitSystem) +
+                                                               ") baja la altura trasera, reduce rake y calma la entrada.")),
                                                         SetupScenarioId::EntryOversteer,
                                                         false});
                                               }
@@ -1024,25 +1139,38 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                             if (math.maxFrontBumpstopPenetrationMm > 0.5f) {
                                               const float curGap =
                                                   report.proposedSetup.frontBumpRubberLengthMm;
-                                              const float nextGap = std::max(5.0f, curGap - 3.0f);
-                                              report.proposedSetup.frontBumpRubberLengthMm = nextGap;
+                                              if (curGap > 0.5f) {
+                                                // Step along real discrete iRacing GR86 BumpRubberLength options: 0.030 -> 0.025 -> 0.020 -> 0.000
+                                                const float nextGap = (curGap > 27.5f) ? 25.0f : ((curGap > 22.5f) ? 20.0f : 0.0f);
+                                                report.proposedSetup.frontBumpRubberLengthMm = nextGap;
+                                                auto fmtGarageBump = [unitSystem](float mm) {
+                                                  char b[64]{};
+                                                  std::snprintf(b, sizeof(b), "%.3f (%s)", mm / 1000.0f,
+                                                                FormatLengthFineValue(mm, unitSystem).c_str());
+                                                  return std::string(b);
+                                                };
 
-                                              AppendProposalIfValid(
-                                                  report,
-                                                  SetupChangeProposal{
-                                                      "Front Bump Rubber",
-                                                      FormatLengthFineValue(curGap, unitSystem),
-                                                      FormatLengthFineValue(nextGap, unitSystem),
-                                                      "Subir Front Spring Rate o reducir Front Perch Offset (-1.0 mm L+R) si persiste tope.",
-                                                      "Contacto con tope de goma delantero detectado: reducir Front Bump Rubber Length (" +
-                                                          FormatPerchDelta(nextGap - curGap, unitSystem) +
-                                                          ") recupera recorrido libre de suspension.",
-                                                      SetupScenarioId::MidCornerPush,
-                                                      true});
+                                                AppendProposalIfValid(
+                                                    report,
+                                                    SetupChangeProposal{
+                                                        "Front Bump Rubber",
+                                                        fmtGarageBump(curGap),
+                                                        fmtGarageBump(nextGap),
+                                                        Tr("Subir Front Spring Rate o reducir Front Perch Offset (-1.0 mm L+R) si persiste tope.",
+                                                           "Raise Front Spring Rate or lower Front Perch Offset (-1.0 mm L+R) if bottoming persists."),
+                                                        (en ? ("Front bump-rubber contact detected: reducing Front Bump Rubber Length (" +
+                                                               FormatPerchDelta(nextGap - curGap, unitSystem) +
+                                                               ") restores free suspension travel.")
+                                                            : ("Contacto con tope de goma delantero detectado: reducir Front Bump Rubber Length (" +
+                                                               FormatPerchDelta(nextGap - curGap, unitSystem) +
+                                                               ") recupera recorrido libre de suspension.")),
+                                                        SetupScenarioId::MidCornerPush,
+                                                        true});
+                                              }
 
                                               if (math.maxFrontBumpstopPenetrationMm > 2.0f) {
                                                 const float curFS = report.proposedSetup.frontSpringRateNmm;
-                                                const float nextFS = std::min(70.0f, curFS + 4.4f);
+                                                const float nextFS = gr86::StepFrontSpringRateNmm(curFS, +1);
                                                 if (nextFS > curFS + 0.1f) {
                                                   report.proposedSetup.frontSpringRateNmm = nextFS;
                                                   AppendProposalIfValid(
@@ -1051,8 +1179,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Front Spring Rate",
                                                           FormatSpringValue(curFS, unitSystem),
                                                           FormatSpringValue(nextFS, unitSystem),
-                                                          "Compensar altura con Front Spring Perch Offset en pares L+R.",
-                                                          "Penetracion severa de tope delantero (>2 mm): endurecer Front Spring Rate sostiene el morro en frenada y evita apoyar sobre el bump rubber.",
+                                                          Tr("Compensar altura con Front Spring Perch Offset en pares L+R.",
+                                                             "Compensate ride height via symmetrical L+R Front Spring Perch Offset."),
+                                                          Tr("Penetracion severa de tope delantero (>2 mm): endurecer Front Spring Rate sostiene el morro en frenada y evita apoyar sobre el bump rubber.",
+                                                             "Severe front bumpstop penetration (>2 mm): stiffening Front Spring Rate supports the nose under braking and keeps off the bump rubber."),
                                                           SetupScenarioId::MidCornerPush,
                                                           false});
                                                 }
@@ -1067,10 +1197,12 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Front Spring Perch Offset",
                                                         FormatPerchVal(curFPerch, unitSystem),
                                                         FormatPerchVal(nextFPerch, unitSystem),
-                                                        "Modificar LF y RF identicos para mantener Cross Weight 50.0%.",
-                                                        "Reducir Front Spring Perch Offset (" +
-                                                            FormatPerchDelta(-1.0f, unitSystem) +
-                                                            ") aumenta precarga y sube altura delantera dando mas recorrido libre.",
+                                                        Tr("Modificar LF y RF identicos para mantener Cross Weight 50.0%.",
+                                                           "Match LF and RF changes to keep Cross Weight at 50.0%."),
+                                                        (en ? ("Lowering Front Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                               ") adds preload and raises front ride height for extra bump travel.")
+                                                            : ("Reducir Front Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                               ") aumenta precarga y sube altura delantera dando mas recorrido libre.")),
                                                         SetupScenarioId::MidCornerPush,
                                                         false});
                                               }
@@ -1092,25 +1224,31 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       FormatFrontArb(curSize, curSet),
                                                       FormatFrontArb(report.proposedSetup.frontArbSize,
                                                                      report.proposedSetup.frontArbSetting),
-                                                      "Ablandar Front Spring Rate o reducir Rear Perch Offset (-1.0 mm L+R).",
-                                                      "Subviraje en apoyo (mid-corner push): ablandar la barra delantera aumenta el agarre mecanico del eje directriz.",
+                                                      Tr("Ablandar Front Spring Rate o reducir Rear Perch Offset (-1.0 mm L+R).",
+                                                         "Soften Front Spring Rate or reduce Rear Perch Offset (-1.0 mm L+R)."),
+                                                      Tr("Subviraje en apoyo (mid-corner push): ablandar la barra delantera aumenta el agarre mecanico del eje directriz.",
+                                                         "Mid-corner push: softening the front ARB increases mechanical front axle grip."),
                                                       SetupScenarioId::MidCornerPush,
                                                       true});
 
-                                              if (report.proposedSetup.frontSpringRateNmm > 39.4f) {
+                                              if (!stintSusp.splitterBottomingDetected) {
                                                 const float curFS = report.proposedSetup.frontSpringRateNmm;
-                                                const float nextFS = std::max(35.0f, curFS - 4.4f);
-                                                report.proposedSetup.frontSpringRateNmm = nextFS;
-                                                AppendProposalIfValid(
-                                                    report,
-                                                    SetupChangeProposal{
-                                                        "Front Spring Rate",
-                                                        FormatSpringValue(curFS, unitSystem),
-                                                        FormatSpringValue(nextFS, unitSystem),
-                                                        "Vigilar contacto con Front Bump Rubber tras ablandar.",
-                                                        "Subviraje sostenido en apoyo: ablandar Front Spring Rate mejora el agarre mecanico delantero en mitad de curva.",
-                                                        SetupScenarioId::MidCornerPush,
-                                                        false});
+                                                const float nextFS = gr86::StepFrontSpringRateNmm(curFS, -1);
+                                                if (nextFS < curFS - 0.1f) {
+                                                  report.proposedSetup.frontSpringRateNmm = nextFS;
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Front Spring Rate",
+                                                          FormatSpringValue(curFS, unitSystem),
+                                                          FormatSpringValue(nextFS, unitSystem),
+                                                          Tr("Vigilar contacto con Front Bump Rubber tras ablandar.",
+                                                             "Watch Front Bump Rubber contact after softening."),
+                                                          Tr("Subviraje sostenido en apoyo: ablandar Front Spring Rate al siguiente escalon discreto del GR86 mejora el agarre mecanico delantero en mitad de curva.",
+                                                             "Sustained mid-corner understeer: softening Front Spring Rate to the next discrete GR86 option adds front mechanical grip."),
+                                                          SetupScenarioId::MidCornerPush,
+                                                          false});
+                                                }
                                               }
                                             }
 
@@ -1132,8 +1270,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       FormatRearArb(curSize, curSet),
                                                       FormatRearArb(report.proposedSetup.rearArbSize,
                                                                     report.proposedSetup.rearArbSetting),
-                                                      "Ablandar Rear Spring Rate o aumentar Rear Toe-in (+).",
-                                                      "Sobreviraje en apoyo: ablandar o desconectar la Rear ARB estabiliza la transferencia lateral trasera.",
+                                                      Tr("Ablandar Rear Spring Rate o aumentar Rear Toe-in (+).",
+                                                         "Soften Rear Spring Rate or add Rear Toe-in (+)."),
+                                                      Tr("Sobreviraje en apoyo: ablandar o desconectar la Rear ARB estabiliza la transferencia lateral trasera.",
+                                                         "Mid-corner loose: softening or disconnecting the Rear ARB stabilizes rear lateral load transfer."),
                                                       SetupScenarioId::MidCornerLoose,
                                                       true});
                                             }
@@ -1142,23 +1282,27 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                             if (m.powerOversteerScore > 0.12f) {
                                               const float curSpring =
                                                   report.proposedSetup.rearSpringRateNmm;
-                                              const float nextSpring = std::max(30.0f, curSpring - 4.4f);
-                                              report.proposedSetup.rearSpringRateNmm = nextSpring;
+                                              const float nextSpring = gr86::StepRearSpringRateNmm(curSpring, -1);
+                                              if (nextSpring < curSpring - 0.1f) {
+                                                report.proposedSetup.rearSpringRateNmm = nextSpring;
 
-                                              AppendProposalIfValid(
-                                                  report,
-                                                  SetupChangeProposal{
-                                                      "Rear Spring Rate",
-                                                      FormatSpringValue(curSpring, unitSystem),
-                                                      FormatSpringValue(nextSpring, unitSystem),
-                                                      "Subir Rear Bump (+2 clics) para traccion o desconectar Rear ARB.",
-                                                      "Sobreviraje en aceleracion: muelles traseros mas blandos maximizan el agarre mecanico trasero en salida.",
-                                                      SetupScenarioId::PowerOversteer,
-                                                      true});
+                                                AppendProposalIfValid(
+                                                    report,
+                                                    SetupChangeProposal{
+                                                        "Rear Spring Rate",
+                                                        FormatSpringValue(curSpring, unitSystem),
+                                                        FormatSpringValue(nextSpring, unitSystem),
+                                                        Tr("Subir Rear Bump (+2 clics) para traccion o desconectar Rear ARB.",
+                                                           "Raise Rear Bump (+2 clicks) for traction or disconnect Rear ARB."),
+                                                        Tr("Sobreviraje en aceleracion: bajar Rear Spring Rate al siguiente escalon discreto del GR86 maximiza el agarre mecanico trasero en salida.",
+                                                           "Power oversteer: stepping Rear Spring Rate down to the next discrete GR86 option maximizes rear mechanical grip on corner exit."),
+                                                        SetupScenarioId::PowerOversteer,
+                                                        true});
+                                              }
 
                                               const int8_t curRBump = report.proposedSetup.rearBumpClicks;
                                               const int8_t nextRBump =
-                                                  static_cast<int8_t>(std::min<int>(curRBump + 2, 10));
+                                                  static_cast<int8_t>(std::min<int>(curRBump + 2, gr86::kMaxDamperClicks));
                                               if (nextRBump != curRBump) {
                                                 report.proposedSetup.rearBumpClicks = nextRBump;
                                                 AppendProposalIfValid(
@@ -1167,8 +1311,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Rear Bump Stiffness",
                                                         FormatClicksVal(curRBump),
                                                         FormatClicksVal(nextRBump),
-                                                        "En pistas muy bacheadas usar solo +1 clic.",
-                                                        "Segun manual GR86, subir Rear Bump Stiffness (+2 clics) controla la compresion trasera y aumenta la traccion al acelerar.",
+                                                        Tr("En pistas muy bacheadas usar solo +1 clic.",
+                                                           "On very bumpy tracks use +1 click only."),
+                                                        Tr("Segun manual GR86, subir Rear Bump Stiffness (+2 clics) controla la compresion trasera y aumenta la traccion al acelerar.",
+                                                           "Per GR86 manual, stiffening Rear Bump (+2 clicks) controls rear squat and boosts corner-exit traction."),
                                                         SetupScenarioId::PowerOversteer,
                                                         false});
                                               }
@@ -1179,7 +1325,7 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                               const int8_t curReb =
                                                   report.proposedSetup.frontReboundClicks;
                                               const int8_t nextReb =
-                                                  static_cast<int8_t>(std::min<int>(curReb + 2, 10));
+                                                  static_cast<int8_t>(std::min<int>(curReb + 2, gr86::kMaxDamperClicks));
                                               report.proposedSetup.frontReboundClicks = nextReb;
                                               AppendProposalIfValid(
                                                   report,
@@ -1187,14 +1333,17 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       "Front Rebound Stiffness",
                                                       FormatClicksVal(curReb),
                                                       FormatClicksVal(nextReb),
-                                                      "Bajar Rear Bump (-2 clics) y reducir Rear Perch Offset (-1.0 mm L+R).",
-                                                      "Subviraje en aceleracion: en el GR86, subir Front Rebound (+2 clics) reduce resistencia a la extension delantera, aumentando agarre mecanico del morro al acelerar.",
+                                                      Tr("Bajar Rear Bump (-2 clics) y reducir Rear Perch Offset (-1.0 mm L+R).",
+                                                         "Soften Rear Bump (-2 clicks) and reduce Rear Perch Offset (-1.0 mm L+R)."),
+                                                      Tr("Subviraje en aceleracion: en el GR86, subir Front Rebound (+2 clics) reduce resistencia a la extension delantera, aumentando agarre mecanico del morro al acelerar.",
+                                                         "Push on exit: on GR86, raising Front Rebound (+2 clicks) eases front extension resistance, adding front mechanical grip on throttle."),
                                                       SetupScenarioId::PushOnExit,
                                                       true});
 
                                               const int8_t curRBump = report.proposedSetup.rearBumpClicks;
+                                              const int minRBump = (curRBump >= 1) ? static_cast<int>(gr86::kMinDamperClicks) : -10;
                                               const int8_t nextRBump =
-                                                  static_cast<int8_t>(std::max<int>(curRBump - 2, -10));
+                                                  static_cast<int8_t>(std::max<int>(curRBump - 2, minRBump));
                                               if (nextRBump != curRBump) {
                                                 report.proposedSetup.rearBumpClicks = nextRBump;
                                                 AppendProposalIfValid(
@@ -1203,8 +1352,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Rear Bump Stiffness",
                                                         FormatClicksVal(curRBump),
                                                         FormatClicksVal(nextRBump),
-                                                        "Mantener Perch Offset en pares L+R.",
-                                                        "Segun manual GR86, bajar Rear Bump Stiffness (-2 clics) ablanda la compresion trasera y reduce el subviraje en aceleracion.",
+                                                        Tr("Mantener Perch Offset en pares L+R.",
+                                                           "Keep Perch Offset matched L+R."),
+                                                        Tr("Segun manual GR86, bajar Rear Bump Stiffness (-2 clics) ablanda la compresion trasera y reduce el subviraje en aceleracion.",
+                                                           "Per GR86 manual, softening Rear Bump (-2 clicks) reduces exit understeer."),
                                                         SetupScenarioId::PushOnExit,
                                                         false});
                                               }
@@ -1219,214 +1370,113 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       "Rear Spring Perch Offset",
                                                       FormatPerchVal(curRPerch, unitSystem),
                                                       FormatPerchVal(nextRPerch, unitSystem),
-                                                      "Ajustar LR y RR identicos (Cross Weight 50.0%).",
-                                                      "Reducir Rear Spring Perch Offset (" +
-                                                          FormatPerchDelta(-1.0f, unitSystem) +
-                                                          ") aumenta precarga y eleva la zaga (rake positivo), cargando el eje delantero al abrir gas.",
+                                                      Tr("Ajustar LR y RR identicos (Cross Weight 50.0%).",
+                                                         "Adjust LR and RR equally (50.0% Cross Weight)."),
+                                                      (en ? ("Lowering Rear Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                             ") adds preload and raises the rear (positive rake), loading the front axle on throttle.")
+                                                          : ("Reducir Rear Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                             ") aumenta precarga y eleva la zaga (rake positivo), cargando el eje delantero al abrir gas.")),
                                                       SetupScenarioId::PushOnExit,
                                                       false});
                                             }
 
-                                            // Scenario 7: High-Speed Aero
-                                            // Understeer (>125 km/h)
+                                            // Scenario 7: High-Speed Aero Understeer (>125 km/h)
                                             if (m.aeroUndersteerScore > 0.12f &&
-                                                report.proposedSetup
-                                                        .rearWingAngle !=
-                                                    gr86::RearWingAngle::Deg5) {
-                                              const auto curWing =
-                                                  report.proposedSetup
-                                                      .rearWingAngle;
+                                                report.proposedSetup.rearWingAngle != gr86::RearWingAngle::Deg5) {
+                                              const auto curWing = report.proposedSetup.rearWingAngle;
                                               const auto nextWing =
-                                                  (curWing ==
-                                                   gr86::RearWingAngle::Deg15)
-                                                      ? gr86::RearWingAngle::
-                                                            Deg10
-                                                      : gr86::RearWingAngle::
-                                                            Deg5;
-                                              report.proposedSetup
-                                                  .rearWingAngle = nextWing;
+                                                  (curWing == gr86::RearWingAngle::Deg15)
+                                                      ? gr86::RearWingAngle::Deg10
+                                                      : gr86::RearWingAngle::Deg5;
+                                              report.proposedSetup.rearWingAngle = nextWing;
                                               AppendProposalIfValid(
                                                   report,
                                                   SetupChangeProposal{
                                                       "Rear Wing Angle",
-                                                      std::to_string(
-                                                          static_cast<int>(
-                                                              curWing)) +
-                                                          " deg",
-                                                      std::to_string(
-                                                          static_cast<int>(
-                                                              nextWing)) +
-                                                          " deg",
-                                                      "Comprimir ligeramente "
-                                                      "Front Spring Perch "
-                                                      "Offset simetricamente "
-                                                      "(+1 mm).",
-                                                      "Subviraje aerodinamico "
-                                                      "(>125 km/h): reducir un "
-                                                      "paso el aleron trasero "
-                                                      "desplaza el balance "
-                                                      "aero hacia adelante.",
-                                                      SetupScenarioId::
-                                                          AeroUndersteerHighSpeed,
+                                                      std::to_string(static_cast<int>(curWing)) + " deg",
+                                                      std::to_string(static_cast<int>(nextWing)) + " deg",
+                                                      Tr("Comprimir ligeramente Front Spring Perch Offset simetricamente (+1 mm).",
+                                                         "Slightly raise Front Spring Perch Offset symmetrically (+1 mm)."),
+                                                      Tr("Subviraje aerodinamico (>125 km/h): reducir un paso el aleron trasero desplaza el balance aero hacia adelante.",
+                                                         "High-speed aero understeer (>125 km/h): stepping Rear Wing down one notch shifts aero balance forward."),
+                                                      SetupScenarioId::AeroUndersteerHighSpeed,
                                                       true});
                                             }
 
-                                            // Scenario 8: High-Speed Aero Rear
-                                            // Instability (>125 km/h)
-                                            if (m.aeroRearInstabilityScore >
-                                                    0.12f &&
-                                                report.proposedSetup
-                                                        .rearWingAngle !=
-                                                    gr86::RearWingAngle::
-                                                        Deg15) {
-                                              const auto curWing =
-                                                  report.proposedSetup
-                                                      .rearWingAngle;
+                                            // Scenario 8: High-Speed Aero Rear Instability (>125 km/h)
+                                            if (m.aeroRearInstabilityScore > 0.12f &&
+                                                report.proposedSetup.rearWingAngle != gr86::RearWingAngle::Deg15) {
+                                              const auto curWing = report.proposedSetup.rearWingAngle;
                                               const auto nextWing =
-                                                  (curWing ==
-                                                   gr86::RearWingAngle::Deg5)
-                                                      ? gr86::RearWingAngle::
-                                                            Deg10
-                                                      : gr86::RearWingAngle::
-                                                            Deg15;
-                                              report.proposedSetup
-                                                  .rearWingAngle = nextWing;
+                                                  (curWing == gr86::RearWingAngle::Deg5)
+                                                      ? gr86::RearWingAngle::Deg10
+                                                      : gr86::RearWingAngle::Deg15;
+                                              report.proposedSetup.rearWingAngle = nextWing;
                                               AppendProposalIfValid(
                                                   report,
                                                   SetupChangeProposal{
                                                       "Rear Wing Angle",
-                                                      std::to_string(
-                                                          static_cast<int>(
-                                                              curWing)) +
-                                                          " deg",
-                                                      std::to_string(
-                                                          static_cast<int>(
-                                                              nextWing)) +
-                                                          " deg",
-                                                      "Endurecer Rear Spring "
-                                                      "Rate o reducir Rake "
-                                                      "ligeramente.",
-                                                      "Inestabilidad trasera "
-                                                      "de alta velocidad (>125 "
-                                                      "km/h): aumentar carga "
-                                                      "del aleron posterior "
-                                                      "fija el eje trasero.",
-                                                      SetupScenarioId::
-                                                          AeroRearInstabilityHighSpeed,
+                                                      std::to_string(static_cast<int>(curWing)) + " deg",
+                                                      std::to_string(static_cast<int>(nextWing)) + " deg",
+                                                      Tr("Endurecer Rear Spring Rate o reducir Rake ligeramente.",
+                                                         "Stiffen Rear Spring Rate or lower Rake slightly."),
+                                                      Tr("Inestabilidad trasera de alta velocidad (>125 km/h): aumentar carga del aleron posterior fija el eje trasero.",
+                                                         "High-speed rear instability (>125 km/h): increasing Rear Wing angle stabilizes the rear axle."),
+                                                      SetupScenarioId::AeroRearInstabilityHighSpeed,
                                                       true});
                                             }
 
-                                            // Scenario 9: Endurance / Long
-                                            // Stint Thermal Overpressure & Fuel
-                                            // Nose Weight Drift
-                                            if (report.tires
-                                                    .anyThermalOverpressure ||
-                                                report.tires
-                                                    .anyThermalUnderpressure) {
-                                              const char *cornerLabels[4] = {
-                                                  "FL", "FR", "RL", "RR"};
-                                              const std::string hotTargetTxt =
-                                                  FormatPressureValue(
-                                                      gr86::
-                                                          kTargetHotTirePressurePsi,
-                                                      unitSystem);
-                                              for (std::size_t c = 0; c < 4;
-                                                   ++c) {
-                                                const auto &tc =
-                                                    report.tires.corners[c];
-                                                if (tc.pressureStatus !=
-                                                        TirePressureStatus::
-                                                            Optimal ||
-                                                    std::fabs(
-                                                        tc.coldDeltaPsi) >=
-                                                        0.35f) {
-                                                  report.proposedSetup
-                                                      .startingColdPsi[c] =
-                                                      tc.recommendedColdPsi;
+                                            // Scenario 9: Endurance / Long Stint Thermal Overpressure & Fuel Nose Weight Drift
+                                            if (report.tires.anyThermalOverpressure ||
+                                                report.tires.anyThermalUnderpressure) {
+                                              const char *cornerLabels[4] = {"FL", "FR", "RL", "RR"};
+                                              for (std::size_t c = 0; c < 4; ++c) {
+                                                const auto &tc = report.tires.corners[c];
+                                                const std::string hotTargetTxt =
+                                                    FormatPressureValue(tc.targetHotPsi, unitSystem);
+                                                if (tc.pressureStatus != TirePressureStatus::Optimal ||
+                                                    std::fabs(tc.coldDeltaPsi) >= 0.35f) {
+                                                  report.proposedSetup.startingColdPsi[c] = tc.recommendedColdPsi;
                                                   const std::string curStr =
-                                                      std::string(
-                                                          cornerLabels[c]) +
-                                                      " " +
-                                                      FormatPressureValue(
-                                                          tc.startingColdPsi,
-                                                          unitSystem);
+                                                      std::string(cornerLabels[c]) + " " +
+                                                      FormatPressureValue(tc.startingColdPsi, unitSystem);
                                                   const std::string nextStr =
-                                                      std::string(
-                                                          cornerLabels[c]) +
-                                                      " " +
-                                                      FormatPressureValue(
-                                                          tc.recommendedColdPsi,
-                                                          unitSystem);
+                                                      std::string(cornerLabels[c]) + " " +
+                                                      FormatPressureValue(tc.recommendedColdPsi, unitSystem);
 
+                                                  std::string pReason;
+                                                  if (report.tires.usingEmpiricalCalibration) {
+                                                    pReason = (tc.recommendedColdPsi < tc.startingColdPsi)
+                                                                  ? (Tr("Presion caliente por encima de meta calibrada (", "Hot pressure above calibrated target (") + hotTargetTxt + Tr("): bajar presion en frio.", "): lower cold pressure."))
+                                                                  : (Tr("Presion caliente por debajo de meta calibrada (", "Hot pressure below calibrated target (") + hotTargetTxt + Tr("): subir presion en frio.", "): raise cold pressure."));
+                                                  } else {
+                                                    pReason = (tc.recommendedColdPsi < tc.startingColdPsi)
+                                                                  ? (Tr("Igualacion L/R por eje y/o corona abombada hacia ", "L/R axle equalization and/or domed crown toward ") + hotTargetTxt + Tr(": bajar presion en frio para maximizar grip simetrico.", ": lower cold psi to maximize symmetric grip."))
+                                                                  : (Tr("Igualacion L/R por eje y/o corona concava hacia ", "L/R axle equalization and/or cupped crown toward ") + hotTargetTxt + Tr(": subir presion en frio para apoyar centro.", ": raise cold psi to support center."));
+                                                  }
                                                   AppendProposalIfValid(
                                                       report,
                                                       SetupChangeProposal{
                                                           "Cold Tire Pressure",
                                                           curStr, nextStr,
-                                                          (tc.camberStatus ==
-                                                           TireCamberStatus::
-                                                               ExcessiveNegative)
-                                                                ? (unitSystem ==
-                                                                           UnitSystem::
-                                                                               Metric
-                                                                       ? "Reduc"
-                                                                         "ir "
-                                                                         "caida"
-                                                                         " nega"
-                                                                         "tiva "
-                                                                         "si "
-                                                                         "T_I "
-                                                                         "- "
-                                                                         "T_O "
-                                                                         "> 15 "
-                                                                         "C."
-                                                                       : "Reduc"
-                                                                         "ir "
-                                                                         "caida"
-                                                                         " nega"
-                                                                         "tiva "
-                                                                         "si "
-                                                                         "T_I "
-                                                                         "- "
-                                                                         "T_O "
-                                                                         "> 27 "
-                                                                         "F.")
-                                                                : "Mantener "
-                                                                  "alineacion "
-                                                                  "y "
-                                                                  "monitorear "
-                                                                  "tras 4 "
-                                                                  "vueltas.",
-                                                          (tc.pressureStatus ==
-                                                           TirePressureStatus::
-                                                               OverInflated)
-                                                          ? ("Sobrepresion "
-                                                             "termica en "
-                                                             "tanda: ajustar "
-                                                             "presion en frio "
-                                                             "hacia objetivo "
-                                                             "optimo de " +
-                                                             hotTargetTxt +
-                                                             " en caliente.")
-                                                          : ("Subpresion "
-                                                             "respecto al "
-                                                             "objetivo de " +
-                                                             hotTargetTxt +
-                                                             " en caliente."),
-                                                          SetupScenarioId::
-                                                              EnduranceThermalOverpressure,
+                                                          (tc.camberStatus == TireCamberStatus::ExcessiveNegative)
+                                                              ? Tr("Reducir caida negativa para mantener T_I - T_O <= 7 C.",
+                                                                   "Reduce negative camber to keep T_I - T_O <= 7 C.")
+                                                              : Tr("Mantener alineacion y monitorear tras 4 vueltas.",
+                                                                   "Keep alignment and re-check after 4 laps."),
+                                                          pReason,
+                                                          SetupScenarioId::EnduranceThermalOverpressure,
                                                           true});
                                                 }
                                               }
                                             }
 
-                                            // Thermal Camber Diagnostics (Front & Rear OMI/IMO rule: Inner hottest, T_I - T_O <= 7.0 C)
+                                            // Thermal Camber Diagnostics
                                             {
                                               const auto &fl = report.tires.corners[0];
                                               const auto &fr = report.tires.corners[1];
                                               if (fl.tempsOmiC[1] > 30.0f && fr.tempsOmiC[1] > 30.0f) {
-                                                const float avgFrontDtc =
-                                                    0.5f * (fl.camberTempDeltaC + fr.camberTempDeltaC);
+                                                const float avgFrontDtc = 0.5f * (fl.camberTempDeltaC + fr.camberTempDeltaC);
                                                 const float curFCamber = report.proposedSetup.frontCamberDeg;
                                                 if (avgFrontDtc > gr86::kMaxCamberTempSpreadC && curFCamber < -1.5f) {
                                                   const float nextFCamber = std::min(-1.5f, curFCamber + 0.2f);
@@ -1437,8 +1487,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Front Camber",
                                                           FormatDegVal(curFCamber),
                                                           FormatDegVal(nextFCamber),
-                                                          "Recalibrar presiones en frio tras variar caida.",
-                                                          "Diferencial interior-exterior delantero excede los 7 C (regla OMI/IMO): reducir 0.2 deg de caida negativa mejora frenada y vida util.",
+                                                          Tr("Recalibrar presiones en frio tras variar caida.",
+                                                             "Recalibrate cold pressures after camber change."),
+                                                          Tr("Diferencial interior-exterior delantero excede los 7 C (regla OMI/IMO): reducir 0.2 deg de caida negativa mejora frenada y vida util.",
+                                                             "Front inner-to-outer spread exceeds 7 C (OMI/IMO rule): reducing 0.2 deg negative camber improves braking and tire life."),
                                                           SetupScenarioId::EnduranceThermalOverpressure,
                                                           false});
                                                 } else if (avgFrontDtc < 1.5f && curFCamber > -4.5f) {
@@ -1450,8 +1502,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Front Camber",
                                                           FormatDegVal(curFCamber),
                                                           FormatDegVal(nextFCamber),
-                                                          "Vigilar que T_I - T_O no supere los 7 C tras 5 vueltas.",
-                                                          "Hombro exterior delantero demasiado caliente frente al interior (T_I - T_O < 1.5 C): sumar -0.2 deg de caida negativa aumenta agarre lateral.",
+                                                          Tr("Vigilar que T_I - T_O no supere los 7 C tras 5 vueltas.",
+                                                             "Ensure T_I - T_O stays <= 7 C after 5 laps."),
+                                                          Tr("Hombro exterior delantero demasiado caliente frente al interior (T_I - T_O < 1.5 C): sumar -0.2 deg de caida negativa aumenta agarre lateral.",
+                                                             "Front outside shoulder running too hot vs inside (T_I - T_O < 1.5 C): adding -0.2 deg camber boosts lateral grip."),
                                                           SetupScenarioId::MidCornerPush,
                                                           false});
                                                 }
@@ -1460,74 +1514,67 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                               const auto &rl = report.tires.corners[2];
                                               const auto &rr = report.tires.corners[3];
                                               if (rl.tempsOmiC[1] > 30.0f && rr.tempsOmiC[1] > 30.0f) {
-                                                const float avgRearDtc =
-                                                    0.5f * (rl.camberTempDeltaC + rr.camberTempDeltaC);
-                                                const float curRCamber = report.proposedSetup.rearCamberDeg;
-                                                if (avgRearDtc > gr86::kMaxCamberTempSpreadC && curRCamber < -1.0f) {
-                                                  const float nextRCamber = std::min(-1.0f, curRCamber + 0.2f);
-                                                  report.proposedSetup.rearCamberDeg = nextRCamber;
-                                                  AppendProposalIfValid(
-                                                      report,
-                                                      SetupChangeProposal{
-                                                          "Rear Camber",
-                                                          FormatDegVal(curRCamber),
-                                                          FormatDegVal(nextRCamber),
-                                                          "Mantener Rear Toe-in >= 0 mm.",
-                                                          "Diferencial interior-exterior trasero excede los 7 C (regla OMI/IMO): quitar 0.2 deg de caida negativa mejora traccion longitudinal.",
-                                                          SetupScenarioId::PowerOversteer,
-                                                          false});
-                                                } else if (avgRearDtc < 1.5f && curRCamber > -4.0f) {
-                                                  const float nextRCamber = std::max(-4.0f, curRCamber - 0.2f);
-                                                  report.proposedSetup.rearCamberDeg = nextRCamber;
-                                                  AppendProposalIfValid(
-                                                      report,
-                                                      SetupChangeProposal{
-                                                          "Rear Camber",
-                                                          FormatDegVal(curRCamber),
-                                                          FormatDegVal(nextRCamber),
-                                                          "Vigilar que T_I - T_O no supere los 7 C.",
-                                                          "Baja caida efectiva trasera (T_I - T_O < 1.5 C): sumar -0.2 deg de caida negativa aumenta estabilidad lateral en apoyo.",
-                                                          SetupScenarioId::MidCornerLoose,
-                                                          false});
+                                                const float avgRearDtc = 0.5f * (rl.camberTempDeltaC + rr.camberTempDeltaC);
+                                                // Rear Camber is NOT adjustable in the iRacing Toyota GR86 Cup garage;
+                                                // emit an informational warning instead of an invalid setup proposal.
+                                                if (avgRearDtc > gr86::kMaxCamberTempSpreadC) {
+                                                  report.warnings.push_back(Tr(
+                                                      "Diferencial termico interior-exterior trasero > 7 C (OMI/IMO): el Toyota GR86 en iRacing no tiene ajuste de Rear Camber; gestiona la carga trasera con presion en frio, Rear ARB o Rear Spring Rate.",
+                                                      "Rear inner-to-outer thermal spread > 7 C (OMI/IMO): Rear Camber is fixed on the iRacing Toyota GR86; manage rear load via cold pressure, Rear ARB, or Rear Spring Rate."));
                                                 }
                                               }
                                             }
 
-                                            // Operating window (85-105 C, <= 100 C for race longevity) & dT/dt thermal degradation alerts
-                                            if (report.tires.anyOverheated105C) {
-                                              report.warnings.push_back(
-                                                  "Sobrecalentamiento de carcasa (> 105 C / 221 F): por encima de la ventana optima de iRacing (85-105 C). Reduce sobre-deslizamiento o sube presion inicial.");
-                                            } else if (report.tires.anyRaceOver100C) {
-                                              report.warnings.push_back(
-                                                  "Temperatura promedio entre 100 C y 105 C: excelente para pico de clasificacion, pero evita superar 100 C en carrera para preservar vida util.");
-                                            } else if (report.tires.anyColdTire) {
-                                              report.warnings.push_back(
-                                                  "Neumatico por debajo de ventana optima (< 85 C / 185 F): requiere mas temperatura de carcasa antes de evaluar adherencia maxima.");
+                                            // Active operating window & dT/dt alerts
+                                            {
+                                              const char* tU = TempUnitLabel(unitSystem);
+                                              const float tMin = TempCToDisplay(report.tires.optimalTempMinC, unitSystem);
+                                              const float tPeak = TempCToDisplay(report.tires.optimalTempPeakC, unitSystem);
+                                              const float tMax = TempCToDisplay(report.tires.optimalTempMaxC, unitSystem);
+                                              char wBuf[240]{};
+                                              if (report.tires.anyOverheated105C) {
+                                                std::snprintf(wBuf, sizeof(wBuf),
+                                                              en ? "Carcass overheating (> %.0f %s): above active window (%.0f-%.0f %s). Reduce slip angle or check pressure."
+                                                                 : "Sobrecalentamiento de carcasa (> %.0f %s): por encima de la ventana activa (%.0f-%.0f %s). Reduce sobre-deslizamiento o revisa presion.",
+                                                              tMax, tU, tMin, tMax, tU);
+                                                report.warnings.emplace_back(wBuf);
+                                              } else if (report.tires.anyRaceOver100C) {
+                                                std::snprintf(wBuf, sizeof(wBuf),
+                                                              en ? "Average temp %.0f-%.0f %s: ideal for qualifying peak, monitor long-stint race degradation."
+                                                                 : "Temperatura promedio entre %.0f y %.0f %s: ideal para pico de clasificacion, vigila degradacion en tandas largas de carrera.",
+                                                              tPeak, tMax, tU);
+                                                report.warnings.emplace_back(wBuf);
+                                              } else if (report.tires.anyColdTire) {
+                                                std::snprintf(wBuf, sizeof(wBuf),
+                                                              en ? "Tires below active window (< %.0f %s): need more carcass temp before evaluating peak grip."
+                                                                 : "Neumatico por debajo de ventana activa (< %.0f %s): requiere mas temperatura de carcasa antes de evaluar adherencia maxima.",
+                                                              tMin, tU);
+                                                report.warnings.emplace_back(wBuf);
+                                              }
                                             }
                                             if (math.maxFrontThermalRateCS > 0.35f) {
-                                              char hotBuf[192];
+                                              char hotBuf[220];
                                               std::snprintf(hotBuf, sizeof(hotBuf),
-                                                            "Degradacion termica delantera (dT/dt): pico de %.2f C/s en curva cerca del metro %.0f (revisa sobre-giro de volante o frenada con ABS).",
+                                                            en ? "Front thermal degradation (dT/dt): %.2f C/s spike in corner near %.0f m (check steering scrub or ABS braking)."
+                                                               : "Degradacion termica delantera (dT/dt): pico de %.2f C/s en curva cerca del metro %.0f (revisa sobre-giro de volante o frenada con ABS).",
                                                             math.maxFrontThermalRateCS,
                                                             math.thermalHotspotDistMeters);
                                               report.warnings.push_back(hotBuf);
                                             }
 
-                                            if (report.stint.classification ==
-                                                    StintClassification::
-                                                        RaceStint &&
-                                                report.stint.fuelUsedLiters >
-                                                    10.0f) {
-                                              char fuelNote[192];
+                                            if (report.stint.classification == StintClassification::RaceStint &&
+                                                report.stint.fuelUsedLiters > 10.0f) {
+                                              char fuelNote[220];
                                               std::snprintf(
                                                   fuelNote, sizeof(fuelNote),
-                      "Efecto Nose Weight en resistencia: consumo de %.2f %s aligera la zaga y desplaza el balance hacia subviraje al final del stint.",
-                      FuelLitersToDisplay(report.stint.fuelUsedLiters, unitSystem),
-                      FuelUnitLabel(unitSystem));
-                      report.warnings.push_back(fuelNote);
+                                                  en ? "Endurance Nose Weight shift: burning %.2f %s lightens the rear and shifts late-stint balance toward understeer."
+                                                     : "Efecto Nose Weight en resistencia: consumo de %.2f %s aligera la zaga y desplaza el balance hacia subviraje al final del stint.",
+                                                  FuelLitersToDisplay(report.stint.fuelUsedLiters, unitSystem),
+                                                  FuelUnitLabel(unitSystem));
+                                              report.warnings.push_back(fuelNote);
                                             }
 
-                                            // Damper Velocity Histogram Fine-Tuning (Gaussian Symmetry target: 0% +/- 2.5%, Low-Speed band: 45-80%)
+                                            // Damper Velocity Histogram Fine-Tuning
                                             {
                                               const auto& baseSetup = recording.metadata.setup;
                                               const bool frontBumpTouched =
@@ -1539,15 +1586,15 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                               const bool rearRebTouched =
                                                   (report.proposedSetup.rearReboundClicks != baseSetup.rearReboundClicks);
 
-                                              // Front histogram asymmetry (e.g., FL -3.1% -> more time in slow rebound -> Front Rebound too resistant!)
                                               if (frontDamperAsym < -0.025f && !frontRebTouched) {
                                                 const int8_t curReb = report.proposedSetup.frontReboundClicks;
-                                                const int8_t nextReb = static_cast<int8_t>(std::min<int>(curReb + 1, 10));
+                                                const int8_t nextReb = static_cast<int8_t>(std::min<int>(curReb + 1, gr86::kMaxDamperClicks));
                                                 if (nextReb != curReb) {
                                                   report.proposedSetup.frontReboundClicks = nextReb;
-                                                  char buf[240];
+                                                  char buf[260];
                                                   std::snprintf(buf, sizeof(buf),
-                                                                "Histograma de amortiguador delantero asimetrico (Simetria Baja Vel %+.1f%% < -2.5%%): pasa mas tiempo en extension lenta. Segun manual GR86, subir Front Rebound (+1 clic) reduce resistencia a expandirse y centra la campana hacia 0%%.",
+                                                                en ? "Front damper histogram asymmetric (Low-Speed Sym %+.1f%% < -2.5%%): excess slow rebound time. Per GR86 manual, +1 click Front Rebound reduces extension resistance and centers toward 0%%."
+                                                                   : "Histograma de amortiguador delantero asimetrico (Simetria Baja Vel %+.1f%% < -2.5%%): pasa mas tiempo en extension lenta. Segun manual GR86, subir Front Rebound (+1 clic) reduce resistencia a expandirse y centra la campana hacia 0%%.",
                                                                 frontDamperAsym * 100.0f);
                                                   AppendProposalIfValid(
                                                       report,
@@ -1555,19 +1602,22 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Front Rebound Stiffness",
                                                           FormatClicksVal(curReb),
                                                           FormatClicksVal(nextReb),
-                                                          "Verificar que la simetria baja velocidad delantera quede dentro de +/-2.0%.",
+                                                          Tr("Verificar que la simetria baja velocidad delantera quede dentro de +/-2.0%.",
+                                                             "Check front low-speed symmetry stays within +/-2.0%."),
                                                           buf,
                                                           SetupScenarioId::PushOnExit,
                                                           false});
                                                 }
                                               } else if (frontDamperAsym > 0.025f && !frontBumpTouched) {
                                                 const int8_t curBump = report.proposedSetup.frontBumpClicks;
-                                                const int8_t nextBump = static_cast<int8_t>(std::max<int>(curBump - 1, -10));
+                                                const int minFBump = (curBump >= 1) ? static_cast<int>(gr86::kMinDamperClicks) : -10;
+                                                const int8_t nextBump = static_cast<int8_t>(std::max<int>(curBump - 1, minFBump));
                                                 if (nextBump != curBump) {
                                                   report.proposedSetup.frontBumpClicks = nextBump;
-                                                  char buf[240];
+                                                  char buf[260];
                                                   std::snprintf(buf, sizeof(buf),
-                                                                "Histograma de amortiguador delantero asimetrico (Simetria Baja Vel %+.1f%% > +2.5%%): pasa mas tiempo en compresion lenta. Bajar Front Bump (-1 clic) ablanda la compresion y centra la campana hacia 0%%.",
+                                                                en ? "Front damper histogram asymmetric (Low-Speed Sym %+.1f%% > +2.5%%): excess slow compression time. Lowering Front Bump (-1 click) softens bump and centers toward 0%%."
+                                                                   : "Histograma de amortiguador delantero asimetrico (Simetria Baja Vel %+.1f%% > +2.5%%): pasa mas tiempo en compresion lenta. Bajar Front Bump (-1 clic) ablanda la compresion y centra la campana hacia 0%%.",
                                                                 frontDamperAsym * 100.0f);
                                                   AppendProposalIfValid(
                                                       report,
@@ -1575,22 +1625,24 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Front Bump Stiffness",
                                                           FormatClicksVal(curBump),
                                                           FormatClicksVal(nextBump),
-                                                          "Confirmar que no aumente el contacto con Front Bump Rubber.",
+                                                          Tr("Confirmar que no aumente el contacto con Front Bump Rubber.",
+                                                             "Verify Front Bump Rubber contact does not increase."),
                                                           buf,
                                                           SetupScenarioId::EntryUndersteer,
                                                           false});
                                                 }
                                               }
 
-                                              // Rear histogram asymmetry (target +/-2.5%)
                                               if (rearDamperAsym > 0.025f && !rearBumpTouched) {
                                                 const int8_t curBump = report.proposedSetup.rearBumpClicks;
-                                                const int8_t nextBump = static_cast<int8_t>(std::max<int>(curBump - 1, -10));
+                                                const int minRBump = (curBump >= 1) ? static_cast<int>(gr86::kMinDamperClicks) : -10;
+                                                const int8_t nextBump = static_cast<int8_t>(std::max<int>(curBump - 1, minRBump));
                                                 if (nextBump != curBump) {
                                                   report.proposedSetup.rearBumpClicks = nextBump;
-                                                  char buf[240];
+                                                  char buf[260];
                                                   std::snprintf(buf, sizeof(buf),
-                                                                "Histograma de amortiguador trasero asimetrico (Simetria Baja Vel %+.1f%% > +2.5%%): compresion lenta mas frenada que extension. Bajar Rear Bump (-1 clic) equilibra la campana hacia 0%%.",
+                                                                en ? "Rear damper histogram asymmetric (Low-Speed Sym %+.1f%% > +2.5%%): slow compression stiffer than rebound. Lowering Rear Bump (-1 click) centers bell toward 0%%."
+                                                                   : "Histograma de amortiguador trasero asimetrico (Simetria Baja Vel %+.1f%% > +2.5%%): compresion lenta mas frenada que extension. Bajar Rear Bump (-1 clic) equilibra la campana hacia 0%%.",
                                                                 rearDamperAsym * 100.0f);
                                                   AppendProposalIfValid(
                                                       report,
@@ -1598,19 +1650,21 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Rear Bump Stiffness",
                                                           FormatClicksVal(curBump),
                                                           FormatClicksVal(nextBump),
-                                                          "Vigilar traccion en salida de curva lenta.",
+                                                          Tr("Vigilar traccion en salida de curva lenta.",
+                                                             "Monitor low-speed corner exit traction."),
                                                           buf,
                                                           SetupScenarioId::PushOnExit,
                                                           false});
                                                 }
                                               } else if (rearDamperAsym < -0.025f && !rearRebTouched && m.entryOversteerScore <= 0.12f) {
                                                 const int8_t curReb = report.proposedSetup.rearReboundClicks;
-                                                const int8_t nextReb = static_cast<int8_t>(std::min<int>(curReb + 1, 10));
+                                                const int8_t nextReb = static_cast<int8_t>(std::min<int>(curReb + 1, gr86::kMaxDamperClicks));
                                                 if (nextReb != curReb) {
                                                   report.proposedSetup.rearReboundClicks = nextReb;
-                                                  char buf[240];
+                                                  char buf[260];
                                                   std::snprintf(buf, sizeof(buf),
-                                                                "Histograma de amortiguador trasero asimetrico (Simetria Baja Vel %+.1f%% < -2.5%%): extension trasera lenta excesiva. Subir Rear Rebound (+1 clic) acelera la extension y centra la campana hacia 0%%.",
+                                                                en ? "Rear damper histogram asymmetric (Low-Speed Sym %+.1f%% < -2.5%%): excess slow rear rebound. Raising Rear Rebound (+1 click) eases extension and centers bell toward 0%%."
+                                                                   : "Histograma de amortiguador trasero asimetrico (Simetria Baja Vel %+.1f%% < -2.5%%): extension trasera lenta excesiva. Subir Rear Rebound (+1 clic) acelera la extension y centra la campana hacia 0%%.",
                                                                 rearDamperAsym * 100.0f);
                                                   AppendProposalIfValid(
                                                       report,
@@ -1618,28 +1672,154 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           "Rear Rebound Stiffness",
                                                           FormatClicksVal(curReb),
                                                           FormatClicksVal(nextReb),
-                                                          "Si aparece sobreviraje al frenar, revertir el clic.",
+                                                          Tr("Si aparece sobreviraje al frenar, revertir el clic.",
+                                                             "If braking oversteer appears, revert the click."),
                                                           buf,
                                                           SetupScenarioId::EntryUndersteer,
                                                           false});
                                                 }
                                               }
 
-                                              // Low-speed vs High-speed Gaussian band check (healthy ~45-80% low speed)
                                               if (report.balance.frontLowSpeedTimePct > 1.0f && report.balance.frontLowSpeedTimePct < 45.0f) {
-                                                report.warnings.push_back(
-                                                    "Histograma delantero demasiado plano (<45% en baja velocidad): amortiguadores delanteros blandos en exceso sobre baches/transiciones; considera +1 clic Bump o -1 clic Rebound.");
+                                                report.warnings.push_back(Tr(
+                                                    "Histograma delantero demasiado plano (<45% en baja velocidad): amortiguadores delanteros blandos en exceso sobre baches/transiciones; considera +1 clic Bump o -1 clic Rebound.",
+                                                    "Front damper histogram too flat (<45% low-speed): front shocks too soft over bumps/transitions; consider +1 click Bump or -1 click Rebound."));
                                               } else if (report.balance.frontLowSpeedTimePct > 82.0f) {
-                                                report.warnings.push_back(
-                                                    "Histograma delantero muy picudo (>82% en baja velocidad): eje delantero sobreamortiguado; ablandar Bump/Rebound mejora agarre mecanico sobre baches.");
+                                                report.warnings.push_back(Tr(
+                                                    "Histograma delantero muy picudo (>82% en baja velocidad): eje delantero sobreamortiguado; ablandar Bump/Rebound mejora agarre mecanico sobre baches.",
+                                                    "Front damper histogram overly peaked (>82% low-speed): front axle overdamped; softening Bump/Rebound boosts mechanical grip over bumps."));
                                               }
                                               if (report.balance.rearLowSpeedTimePct > 1.0f && report.balance.rearLowSpeedTimePct < 45.0f) {
-                                                report.warnings.push_back(
-                                                    "Histograma trasero demasiado plano (<45% en baja velocidad): zaga oscilando rapido; endurecer Rear Bump (+1) o bajar Rear Rebound (-1) estabiliza la plataforma.");
+                                                report.warnings.push_back(Tr(
+                                                    "Histograma trasero demasiado plano (<45% en baja velocidad): zaga oscilando rapido; endurecer Rear Bump (+1) o bajar Rear Rebound (-1) estabiliza la plataforma.",
+                                                    "Rear damper histogram too flat (<45% low-speed): rear platform oscillating rapidly; adding Rear Bump (+1) or lowering Rear Rebound (-1) stabilizes it."));
                                               }
                                             }
 
-                                            // Front & Rear TOE Alignment Diagnostics (Official GR86 Manual V2 Pages 11 & 14; Guardrail: NEVER Rear Toe-out < 0 mm)
+                                            // Platform & Spring Rate Tuning (Roll Gradient, Braking Dive, Accel Squat, Splitter Clearance)
+                                            // Uses discrete GR86 spring ladders: 53/61/70/78 N/mm Front, 53/61/70/98 N/mm Rear.
+                                            if (stintSusp.valid) {
+                                              const auto& baseSetup = recording.metadata.setup;
+                                              const bool frontSpringTouched =
+                                                  std::fabs(report.proposedSetup.frontSpringRateNmm - baseSetup.frontSpringRateNmm) > 0.5f;
+                                              const bool rearSpringTouched =
+                                                  std::fabs(report.proposedSetup.rearSpringRateNmm - baseSetup.rearSpringRateNmm) > 0.5f;
+
+                                              const bool needStifferFront =
+                                                  stintSusp.splitterBottomingDetected ||
+                                                  stintSusp.brakingDiveMm > 26.0f ||
+                                                  stintSusp.rollGradientDegPerG > 2.8f;
+                                              const bool overStiffPlatform =
+                                                  (stintSusp.rollGradientDegPerG > 0.25f && stintSusp.rollGradientDegPerG < 1.3f);
+
+                                              if (!frontSpringTouched && needStifferFront) {
+                                                const float curFS = report.proposedSetup.frontSpringRateNmm;
+                                                const float nextFS = gr86::StepFrontSpringRateNmm(curFS, +1);
+                                                if (nextFS > curFS + 0.5f) {
+                                                  report.proposedSetup.frontSpringRateNmm = nextFS;
+                                                  const std::string reason =
+                                                      stintSusp.splitterBottomingDetected
+                                                          ? Tr("Splitter delantero roza el asfalto (CFSRrideHeight < 5 mm): subir Front Spring Rate al siguiente escalon discreto del GR86 sostiene el morro bajo carga.",
+                                                               "Front splitter bottoming (CFSRrideHeight < 5 mm): stepping Front Spring Rate up to the next discrete GR86 option supports the nose under load.")
+                                                          : (stintSusp.brakingDiveMm > 26.0f
+                                                                 ? Tr("Braking dive delantero elevado (> 26 mm): subir Front Spring Rate controla el cabeceo en frenada y estabiliza la plataforma aero.",
+                                                                      "High front braking dive (> 26 mm): stiffening Front Spring Rate controls braking pitch and stabilizes the aero platform.")
+                                                                 : Tr("Rolido excesivo (> 2.8 deg/G): subir Front Spring Rate controla la inclinacion del chasis y protege el camber dinamico.",
+                                                                      "Excessive body roll (> 2.8 deg/G): stiffening Front Spring Rate controls chassis roll and preserves dynamic camber."));
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Front Spring Rate",
+                                                          FormatSpringValue(curFS, unitSystem),
+                                                          FormatSpringValue(nextFS, unitSystem),
+                                                          Tr("Reajustar Front Spring Perch Offset en pares L+R para mantener altura y Cross Weight 50.0%.",
+                                                             "Re-level Front Spring Perch Offset in L+R pairs to maintain ride height and 50.0% Cross Weight."),
+                                                          reason,
+                                                          SetupScenarioId::MidCornerPush,
+                                                          false});
+                                                }
+                                              } else if (!frontSpringTouched && overStiffPlatform &&
+                                                         !stintSusp.splitterBottomingDetected &&
+                                                         math.maxFrontBumpstopPenetrationMm <= 0.5f) {
+                                                const float curFS = report.proposedSetup.frontSpringRateNmm;
+                                                const float nextFS = gr86::StepFrontSpringRateNmm(curFS, -1);
+                                                if (nextFS < curFS - 0.5f) {
+                                                  report.proposedSetup.frontSpringRateNmm = nextFS;
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Front Spring Rate",
+                                                          FormatSpringValue(curFS, unitSystem),
+                                                          FormatSpringValue(nextFS, unitSystem),
+                                                          Tr("Compensar altura con Front Spring Perch Offset L+R y vigilar contacto con topes.",
+                                                             "Re-level ride height via L+R Front Spring Perch Offset and monitor bumpstop margin."),
+                                                          Tr("Chasis excesivamente rigido (rolido < 1.3 deg/G): bajar Front Spring Rate un escalon mejora la absorcion de baches/pianos y el agarre mecanico delantero.",
+                                                             "Overly stiff chassis platform (roll < 1.3 deg/G): stepping Front Spring Rate down improves bump/curb compliance and front mechanical grip."),
+                                                          SetupScenarioId::MidCornerPush,
+                                                          false});
+                                                }
+                                              }
+
+                                              const float curRS = report.proposedSetup.rearSpringRateNmm;
+                                              const bool needStifferRear =
+                                                  stintSusp.rollGradientDegPerG > 2.8f ||
+                                                  stintSusp.accelSquatMm > 22.0f ||
+                                                  (m.pushOnExitScore > 0.14f && curRS < 65.0f);
+                                              const bool needSofterRear =
+                                                  (m.midCornerLooseScore > 0.12f && curRS >= 70.0f) ||
+                                                  (overStiffPlatform && curRS >= 70.0f);
+
+                                              if (!rearSpringTouched && needStifferRear) {
+                                                const float nextRS = gr86::StepRearSpringRateNmm(curRS, +1);
+                                                if (nextRS > curRS + 0.5f) {
+                                                  report.proposedSetup.rearSpringRateNmm = nextRS;
+                                                  const std::string reason =
+                                                      (stintSusp.accelSquatMm > 22.0f)
+                                                          ? Tr("Squat trasero elevado al acelerar (> 22 mm): subir Rear Spring Rate controla el hundimiento trasero y evita descargar el tren delantero.",
+                                                               "High rear acceleration squat (> 22 mm): stiffening Rear Spring Rate controls rear squat and keeps front axle loaded.")
+                                                          : (stintSusp.rollGradientDegPerG > 2.8f
+                                                                 ? Tr("Rolido excesivo (> 2.8 deg/G): subir Rear Spring Rate estabiliza la plataforma trasera en curvas rapidas.",
+                                                                      "Excessive body roll (> 2.8 deg/G): stiffening Rear Spring Rate stabilizes the rear platform in fast corners.")
+                                                                 : Tr("Subviraje sostenido al acelerar con muelle trasero blando: subir Rear Spring Rate un escalon ayuda a rotar el auto en salida.",
+                                                                      "Sustained exit push with soft rear springs: stepping Rear Spring Rate up aids corner-exit rotation."));
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Rear Spring Rate",
+                                                          FormatSpringValue(curRS, unitSystem),
+                                                          FormatSpringValue(nextRS, unitSystem),
+                                                          Tr("Reajustar Rear Spring Perch Offset en pares L+R para mantener rake y Cross Weight 50.0%.",
+                                                             "Re-level Rear Spring Perch Offset in L+R pairs to maintain rake and 50.0% Cross Weight."),
+                                                          reason,
+                                                          SetupScenarioId::PushOnExit,
+                                                          false});
+                                                }
+                                              } else if (!rearSpringTouched && needSofterRear) {
+                                                const float nextRS = gr86::StepRearSpringRateNmm(curRS, -1);
+                                                if (nextRS < curRS - 0.5f) {
+                                                  report.proposedSetup.rearSpringRateNmm = nextRS;
+                                                  const std::string reason =
+                                                      (m.midCornerLooseScore > 0.12f)
+                                                          ? Tr("Sobreviraje en apoyo con muelle trasero duro: bajar Rear Spring Rate un escalon aumenta el agarre mecanico trasero en mitad de curva.",
+                                                               "Mid-corner loose on stiff rear springs: stepping Rear Spring Rate down increases rear mechanical grip mid-corner.")
+                                                          : Tr("Plataforma excesivamente rigida (rolido < 1.3 deg/G): bajar Rear Spring Rate mejora traccion sobre baches y pianos.",
+                                                               "Overly stiff rear platform (roll < 1.3 deg/G): stepping Rear Spring Rate down improves traction over bumps and curbs.");
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Rear Spring Rate",
+                                                          FormatSpringValue(curRS, unitSystem),
+                                                          FormatSpringValue(nextRS, unitSystem),
+                                                          Tr("Reajustar Rear Spring Perch Offset en pares L+R para mantener altura trasera.",
+                                                             "Re-level Rear Spring Perch Offset in L+R pairs to preserve rear ride height."),
+                                                          reason,
+                                                          SetupScenarioId::MidCornerLoose,
+                                                          false});
+                                                }
+                                              }
+                                            }
+
+                                            // Front & Rear TOE Alignment Diagnostics
                                             {
                                               const float curFToe = report.proposedSetup.frontToeInMm;
                                               if ((m.entryUndersteerScore > 0.10f || math.meanEntryUndersteerGradDeg > 1.5f) &&
@@ -1652,8 +1832,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Front Toe-in",
                                                         FormatToeValue(curFToe, unitSystem),
                                                         FormatToeValue(nextFToe, unitSystem),
-                                                        "Vigilar temperatura delantera en rectas largas.",
-                                                        "Subviraje en entrada / respuesta lenta de turn-in: sumar -0.5 mm de divergencia delantera (Toe-out) aumenta el angulo de deriva inicial en la rueda interior y agiliza la entrada.",
+                                                        Tr("Vigilar temperatura delantera en rectas largas.",
+                                                           "Monitor front tire temps on long straights."),
+                                                        Tr("Subviraje en entrada / respuesta lenta de turn-in: sumar -0.5 mm de divergencia delantera (Toe-out) aumenta el angulo de deriva inicial en la rueda interior y agiliza la entrada.",
+                                                           "Entry understeer / sluggish turn-in: adding -0.5 mm front toe-out sharpens inside wheel slip angle and turn-in response."),
                                                         SetupScenarioId::EntryUndersteer,
                                                         false});
                                               } else if ((report.tires.anyRaceOver100C || math.maxFrontThermalRateCS > 0.35f ||
@@ -1667,8 +1849,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Front Toe-in",
                                                         FormatToeValue(curFToe, unitSystem),
                                                         FormatToeValue(nextFToe, unitSystem),
-                                                        "Revisar presiones frias si baja la temperatura de carcasa.",
-                                                        "Alta temperatura delantera o nerviosismo en recta: cerrar Front Toe-in (+0.5 mm hacia 0) mejora la estabilidad direccional y reduce la acumulacion de calor en los neumaticos delanteros (Manual GR86).",
+                                                        Tr("Revisar presiones frias si baja la temperatura de carcasa.",
+                                                           "Check cold pressures if carcass temps drop."),
+                                                        Tr("Alta temperatura delantera o nerviosismo en recta: cerrar Front Toe-in (+0.5 mm hacia 0) mejora la estabilidad direccional y reduce la acumulacion de calor en los neumaticos delanteros (Manual GR86).",
+                                                           "High front tire temp or straight-line wander: reducing toe-out (+0.5 mm toward 0) improves stability and cuts front heat buildup (GR86 Manual)."),
                                                         SetupScenarioId::EnduranceThermalOverpressure,
                                                         false});
                                               }
@@ -1687,8 +1871,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Rear Toe-in",
                                                         FormatToeValue(curRToe, unitSystem),
                                                         FormatToeValue(nextRToe, unitSystem),
-                                                        "Aplicar simetricamente en LR y RR (nunca Rear Toe-out).",
-                                                        "Inestabilidad o sobreviraje trasero detectado: aumentar Rear Toe-in (+0.5 mm en LR y RR) fija el eje trasero en frenada, apoyo y aceleracion (Manual GR86).",
+                                                        Tr("Aplicar simetricamente en LR y RR (nunca Rear Toe-out).",
+                                                           "Apply symmetrically LR+RR (never Rear Toe-out)."),
+                                                        Tr("Inestabilidad o sobreviraje trasero detectado: aumentar Rear Toe-in (+0.5 mm en LR y RR) fija el eje trasero en frenada, apoyo y aceleracion (Manual GR86).",
+                                                           "Rear instability / oversteer detected: raising Rear Toe-in (+0.5 mm LR & RR) stabilizes the rear under braking, mid-corner, and throttle (GR86 Manual)."),
                                                         SetupScenarioId::EntryOversteer,
                                                         false});
                                               } else if (!anyOversteer &&
@@ -1702,14 +1888,16 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Rear Toe-in",
                                                         FormatToeValue(curRToe, unitSystem),
                                                         FormatToeValue(nextRToe, unitSystem),
-                                                        "Mantener siempre positivo (>= +0.5 mm); nunca usar Toe-out trasero.",
-                                                        "Subviraje sostenido sin signos de sobreviraje trasero: reducir ligeramente Rear Toe-in (-0.5 mm manteniendolo positivo) libera la rotacion del eje trasero y reduce arrastre.",
+                                                        Tr("Mantener siempre positivo (>= +0.5 mm); nunca usar Toe-out trasero.",
+                                                           "Always stay positive (>= +0.5 mm); never run rear toe-out."),
+                                                        Tr("Subviraje sostenido sin signos de sobreviraje trasero: reducir ligeramente Rear Toe-in (-0.5 mm manteniendolo positivo) libera la rotacion del eje trasero y reduce arrastre.",
+                                                           "Sustained understeer with zero oversteer signs: slightly reducing Rear Toe-in (-0.5 mm while staying positive) frees rear rotation and cuts drag."),
                                                         SetupScenarioId::MidCornerPush,
                                                         false});
                                               }
                                             }
 
-                                            // Brakes & In-Car Dials (F8) Diagnostics: Brake Pads, ABS Setting, TC Setting (Brake Bias LOCKED at 50.0%)
+                                            // Brakes & In-Car Dials (F8) Diagnostics
                                             {
                                               const bool heavyAbs = (report.balance.absActivePctOfBraking > 20.0f) ||
                                                                     (report.balance.brakeOver80PctOfBraking > 28.0f) ||
@@ -1717,9 +1905,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                               if (heavyAbs && report.proposedSetup.brakePads != gr86::BrakePadCompound::LowFriction) {
                                                 const auto curPads = report.proposedSetup.brakePads;
                                                 report.proposedSetup.brakePads = gr86::BrakePadCompound::LowFriction;
-                                                char buf[260];
+                                                char buf[280];
                                                 std::snprintf(buf, sizeof(buf),
-                                                              "Intrusiones de ABS en %.0f%% del frenado (y %.0f%% del frenado sobre 80%% de pedal): pasar a pastillas Low Friction amplia la ventana de modulacion en el rango optimo 65-80%% del GR86 (reparto estructuralmente fijo al 50.0%%).",
+                                                              en ? "ABS active in %.0f%% of braking (%.0f%% over 80%% pedal): switching to Low Friction pads widens modulation in GR86's optimal 65-80%% range (Brake Bias structurally locked at 50.0%%)."
+                                                                 : "Intrusiones de ABS en %.0f%% del frenado (y %.0f%% del frenado sobre 80%% de pedal): pasar a pastillas Low Friction amplia la ventana de modulacion en el rango optimo 65-80%% del GR86 (reparto estructuralmente fijo al 50.0%%).",
                                                               report.balance.absActivePctOfBraking,
                                                               report.balance.brakeOver80PctOfBraking);
                                                 AppendProposalIfValid(
@@ -1728,7 +1917,8 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Brake Pads",
                                                         curPads == gr86::BrakePadCompound::HighFriction ? "High Friction" : "Medium Friction",
                                                         "Low Friction",
-                                                        "Modular pedal entre 65% y 80% evitando activar ABS prolongado.",
+                                                        Tr("Modular pedal entre 65% y 80% evitando activar ABS prolongado.",
+                                                           "Modulate pedal between 65-80% avoiding sustained ABS."),
                                                         buf,
                                                         SetupScenarioId::EntryUndersteer,
                                                         false});
@@ -1744,8 +1934,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "Brake Pads",
                                                         "Low Friction",
                                                         "Medium Friction",
-                                                        "Vigilar que no aparezca activacion prolongada de ABS.",
-                                                        "Frenada limpia sin ABS (<2%) pero baja desaceleracion maxima (<0.95 G): subir pastillas a Medium Friction mejora la mordida inicial y acorta distancias de frenado.",
+                                                        Tr("Vigilar que no aparezca activacion prolongada de ABS.",
+                                                           "Watch for any prolonged ABS triggering."),
+                                                        Tr("Frenada limpia sin ABS (<2%) pero baja desaceleracion maxima (<0.95 G): subir pastillas a Medium Friction mejora la mordida inicial y acorta distancias de frenado.",
+                                                           "Clean braking without ABS (<2%) but low peak deceleration (<0.95 G): stepping up to Medium Friction pads sharpens initial bite."),
                                                         SetupScenarioId::EntryUndersteer,
                                                         false});
                                               }
@@ -1760,8 +1952,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "ABS Setting",
                                                         std::to_string(curAbs) + " (ABS)",
                                                         std::to_string(nextAbs) + " (ABS)",
-                                                        "Ajustable en vivo desde la caja negra F8.",
-                                                        "ABS interviniendo en >30% de la frenada: reducir 1 punto el nivel de ABS en seco permite mejor modulacion en trail-braking evitando cortes excesivos de presion.",
+                                                        Tr("Ajustable en vivo desde la caja negra F8.",
+                                                           "Adjustable live from F8 in-car black box."),
+                                                        Tr("ABS interviniendo en >30% de la frenada: reducir 1 punto el nivel de ABS en seco permite mejor modulacion en trail-braking evitando cortes excesivos de presion.",
+                                                           "ABS intervening >30% of braking: lowering dry ABS by 1 click allows finer trail-brake modulation without excess pressure cuts."),
                                                         SetupScenarioId::EntryUndersteer,
                                                         false});
                                               } else if (math.peakBrakingSlipRatio > 0.16f && report.proposedSetup.absSetting < 2) {
@@ -1773,8 +1967,9 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "ABS Setting",
                                                         std::to_string(curAbs) + " (ABS)",
                                                         "2 (ABS)",
-                                                        "Ajustable en vivo desde F8.",
-                                                        "Alto slip longitudinal en frenada (>16%): subir ABS a 2 protege los neumaticos delanteros contra micro-bloqueos y planos.",
+                                                        Tr("Ajustable en vivo desde F8.", "Adjustable live on F8."),
+                                                        Tr("Alto slip longitudinal en frenada (>16%): subir ABS a 2 protege los neumaticos delanteros contra micro-bloqueos y planos.",
+                                                           "High braking slip ratio (>16%): raising ABS to 2 protects front tires against micro-lockups and flat-spotting."),
                                                         SetupScenarioId::EntryUndersteer,
                                                         false});
                                               }
@@ -1790,8 +1985,10 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "TC Setting",
                                                         std::to_string(curTc) + " (TC)",
                                                         std::to_string(nextTc) + " (TC)",
-                                                        "Ajustable en pista desde la caja negra F8.",
-                                                        "Patinamiento o sobreviraje en aceleracion detectado: subir 1 punto el TC en F8 controla la salida mientras validas cambios mecanicos traseros.",
+                                                        Tr("Ajustable en pista desde la caja negra F8.",
+                                                           "Adjustable on track via F8 black box."),
+                                                        Tr("Patinamiento o sobreviraje en aceleracion detectado: subir 1 punto el TC en F8 controla la salida mientras validas cambios mecanicos traseros.",
+                                                           "Wheelspin or exit oversteer detected: raising TC by 1 on F8 tames exits while validating rear mechanical changes."),
                                                         SetupScenarioId::PowerOversteer,
                                                         false});
                                               } else if (report.proposedSetup.tcSetting >= 2 &&
@@ -1805,10 +2002,61 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         "TC Setting",
                                                         std::to_string(curTc) + " (TC)",
                                                         "1 (TC)",
-                                                        "En pista seca TC 1 evita cortes de potencia innecesarios en el 2.4L.",
-                                                        "Sin perdida de traccion trasera: bajar TC a 1 en seco maximiza la aceleracion a la salida de curvas lentas (Manual GR86).",
+                                                        Tr("En pista seca TC 1 evita cortes de potencia innecesarios en el 2.4L.",
+                                                           "On dry track TC 1 avoids unnecessary power cuts on the 2.4L engine."),
+                                                        Tr("Sin perdida de traccion trasera: bajar TC a 1 en seco maximiza la aceleracion a la salida de curvas lentas (Manual GR86).",
+                                                           "No traction loss detected: lowering TC to 1 in the dry maximizes slow-corner exit acceleration (GR86 Manual)."),
                                                         SetupScenarioId::PushOnExit,
                                                         false});
+                                              }
+                                            }
+
+                                            // Aggregate full-stint 60 Hz fuel/weight/variable-rake, chassis roll, and aero balance metrics
+                                            {
+                                              const auto chassisLab = AnalyzeStintChassisAndSuspension(recording, unitSystem);
+                                              const auto aeroLab = AnalyzeStintAerodynamics(recording, unitSystem);
+                                              if (chassisLab.valid) {
+                                                auto& sa = report.stintAggregate;
+                                                const auto& fp = chassisLab.fuelAndPlatform;
+                                                sa.valid = true;
+                                                sa.totalRecordingLaps = fp.totalRecordingLaps;
+                                                sa.lapsAggregated = chassisLab.lapsAggregated;
+                                                sa.refuelStops = fp.refuelStops;
+                                                sa.fuelBurnPerLapL = fp.fuelBurnPerLapL;
+                                                sa.totalFuelUsedL = fp.totalFuelUsedL;
+                                                sa.weightLossKg = fp.weightLossKg;
+                                                sa.estimatedLapsRemaining = fp.estimatedLapsRemaining;
+                                                sa.noseWeightStartPct = fp.noseWeightStartPct;
+                                                sa.noseWeightEndPct = fp.noseWeightEndPct;
+                                                sa.noseWeightDriftPct = fp.noseWeightDriftPct;
+                                                sa.rakeStartMm = fp.rakeStartMm;
+                                                sa.rakeEndMm = fp.rakeEndMm;
+                                                sa.rakeDriftMm = fp.rakeDriftMm;
+                                                sa.frontRhRiseMm = fp.frontRhRiseMm;
+                                                sa.rearRhRiseMm = fp.rearRhRiseMm;
+                                                sa.rollGradientDegPerG = chassisLab.rollGradientDegPerG;
+                                                sa.measuredFrontRollSharePct = chassisLab.measuredFrontRollSharePct;
+                                                sa.brakingDiveMm = chassisLab.brakingDiveMm;
+                                                if (aeroLab.valid) {
+                                                  sa.lowSpeedUndersteerDeg = aeroLab.lowSpeedUndersteerDeg;
+                                                  sa.highSpeedUndersteerDeg = aeroLab.highSpeedUndersteerDeg;
+                                                  sa.aeroBalanceShiftDeg = aeroLab.aeroBalanceShiftDeg;
+                                                  sa.topSpeedKmh = aeroLab.topSpeedKmh;
+                                                  sa.rearAeroSquatMm = aeroLab.rearAeroSquatMm;
+                                                }
+                                                if (sa.rakeDriftMm >= 0.45f) {
+                                                  char rkBuf[220]{};
+                                                  std::snprintf(rkBuf, sizeof(rkBuf),
+                                                                IsEnglishActive()
+                                                                    ? "Fuel-driven variable Rake: burning -%.1f kg (-%.1f %s) lifts the rear %+.2f %s and increases Rake by %+.2f %s (Nose Weight %+.2f%%)."
+                                                                    : "Rake variable por consumo de combustible: -%.1f kg (-%.1f %s) elevan la zaga %+.2f %s y aumentan el Rake en %+.2f %s (Nose Weight %+.2f%%).",
+                                                                sa.weightLossKg,
+                                                                FuelLitersToDisplay(sa.totalFuelUsedL, unitSystem), FuelUnitLabel(unitSystem),
+                                                                LengthMmToDisplay(sa.rearRhRiseMm, unitSystem), LengthFineUnitLabel(unitSystem),
+                                                                LengthMmToDisplay(sa.rakeDriftMm, unitSystem), LengthFineUnitLabel(unitSystem),
+                                                                sa.noseWeightDriftPct);
+                                                  report.warnings.emplace_back(rkBuf);
+                                                }
                                               }
                                             }
 

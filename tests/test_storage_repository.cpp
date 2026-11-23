@@ -1,7 +1,8 @@
-#include "core/telemetry_source.hpp"
+#include "test_telemetry_fixtures.hpp"
 #include "db/storage_repository.hpp"
 #include "analysis/ghost_manager.hpp"
 
+#include <sqlite3.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -40,7 +41,7 @@ TEST_CASE("StorageRepository initializes SQLite3 in WAL mode and persists tracks
     REQUIRE(loadedTrack.value()->trackName == "Okayama International Circuit");
 
     // Generate clean lap & save compressed Ghost BLOB
-    rb::SyntheticGr86Source src(rb::SyntheticScenario::CleanReferenceLap, 191, 3660.0f);
+    rb::test_fixtures::TestTelemetryFixtureSource src(rb::test_fixtures::FixtureProfile::CleanReferenceLap, 191, 3660.0f);
     const auto rec = src.GenerateRecording();
     REQUIRE(!rec.laps.empty());
 
@@ -86,6 +87,58 @@ TEST_CASE("StorageRepository initializes SQLite3 in WAL mode and persists tracks
     REQUIRE(profiles.has_value());
     REQUIRE(profiles.value().size() == 1);
     REQUIRE(profiles.value()[0].profileName == "Okayama Qualy Dry");
+
+    repo.Close();
+    CleanupDbFiles(dbPath);
+}
+
+TEST_CASE("StorageRepository isolates ghosts per TrackID/variant and purges physically invalid legacy ghosts", "[phase1][sqlite][ghost]") {
+    const auto dbPath = std::filesystem::temp_directory_path() / "rb_test_purge_ghosts.db";
+    CleanupDbFiles(dbPath);
+
+    rb::test_fixtures::TestTelemetryFixtureSource src(rb::test_fixtures::FixtureProfile::CleanReferenceLap, 515, 3887.4f);
+    const auto rec = src.GenerateRecording();
+    REQUIRE(!rec.laps.empty());
+    const auto validSamples = rb::GhostManager::BuildGhostSamplesFromLap(rec.laps[0]);
+    const auto compressedRes = rb::StorageRepository::CompressGhostSamples(validSamples);
+    REQUIRE(compressedRes.has_value());
+
+    rb::StorageRepository repo;
+    REQUIRE(repo.Initialize(dbPath).has_value());
+    REQUIRE(repo.UpsertTrack({515, "Circuito de Navarra", "Speed Circuit Long", 3887.4f}).has_value());
+    REQUIRE(repo.UpsertTrack({260, "Kurzanbindung w/out Arena", "", 3056.5f}).has_value());
+
+    // Saving physically impossible 14.68s lap on a 3887m track must be rejected
+    REQUIRE_FALSE(repo.SaveGhostLap(515, 14.683f, true, validSamples).has_value());
+
+    // Valid records per TrackID / variant stay strictly isolated
+    REQUIRE(repo.SaveGhostLap(515, 113.6f, true, validSamples).has_value());
+    REQUIRE(repo.SaveGhostLap(260, 96.0f, true, validSamples).has_value());
+    repo.Close();
+
+    // Inject corrupt legacy rows directly into SQLite (simulating pre-fix 14.683s partial row)
+    sqlite3* rawDb = nullptr;
+    REQUIRE(sqlite3_open(dbPath.string().c_str(), &rawDb) == SQLITE_OK);
+    sqlite3_stmt* ins = nullptr;
+    REQUIRE(sqlite3_prepare_v2(rawDb, "INSERT INTO ghost_laps (track_id, lap_time_seconds, is_session_best, telemetry_blob) VALUES (?1, ?2, 1, ?3);", -1, &ins, nullptr) == SQLITE_OK);
+    sqlite3_bind_int64(ins, 1, 515);
+    sqlite3_bind_double(ins, 2, 14.683);
+    sqlite3_bind_blob(ins, 3, compressedRes.value().data(), static_cast<int>(compressedRes.value().size()), SQLITE_TRANSIENT);
+    REQUIRE(sqlite3_step(ins) == SQLITE_DONE);
+    sqlite3_finalize(ins);
+    sqlite3_close(rawDb);
+
+    // Re-opening StorageRepository must purge the corrupt 14.683s row while preserving Track 515 (113.6s) and Track 260 (96.0s)
+    REQUIRE(repo.Initialize(dbPath).has_value());
+    const auto best515 = repo.LoadBestGhostForTrack(515);
+    REQUIRE(best515.has_value());
+    REQUIRE(best515.value().has_value());
+    REQUIRE(best515.value()->lapTimeSeconds == Catch::Approx(113.6f));
+
+    const auto best260 = repo.LoadBestGhostForTrack(260);
+    REQUIRE(best260.has_value());
+    REQUIRE(best260.value().has_value());
+    REQUIRE(best260.value()->lapTimeSeconds == Catch::Approx(96.0f));
 
     repo.Close();
     CleanupDbFiles(dbPath);

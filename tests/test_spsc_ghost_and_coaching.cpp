@@ -3,6 +3,7 @@
 #include "core/atomic_snapshot.hpp"
 #include "core/spsc_queue.hpp"
 #include "core/telemetry_pipeline.hpp"
+#include "test_telemetry_fixtures.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -277,7 +278,7 @@ TEST_CASE("CoachingEngine detects all 6 kinematic events, ABS intrusion >0.25s, 
 }
 
 TEST_CASE("TelemetryPipeline runs end-to-end 60Hz producer/consumer without dropping snapshots", "[phase5][pipeline]") {
-    auto src = std::make_unique<rb::SyntheticGr86Source>(rb::SyntheticScenario::AbsAbuseAndLateBrakeLap, 191, 3660.0f);
+    auto src = std::make_unique<rb::test_fixtures::TestTelemetryFixtureSource>(rb::test_fixtures::FixtureProfile::AbsAbuseAndLateBrakeLap, 191, 3660.0f);
 
     rb::TelemetryPipeline pipeline;
     pipeline.Start(std::move(src));

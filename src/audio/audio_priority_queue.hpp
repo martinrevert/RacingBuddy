@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/i18n.hpp"
 #include "core/telemetry_types.hpp"
 
 #include <algorithm>
@@ -31,15 +32,16 @@ struct AudioCue {
 };
 
 // Maps deterministic coaching events to short, low-latency cockpit phrases (SKILL_AUDIO_TTS.md).
-[[nodiscard]] inline std::string_view PhraseForCoachingEvent(CoachingEventCode code) noexcept {
+[[nodiscard]] inline std::string_view PhraseForCoachingEvent(CoachingEventCode code,
+                                                             AppLanguage lang = GetActiveLanguage()) noexcept {
     switch (code) {
-        case CoachingEventCode::BrakeEarly:    return "Alarga frenada";
-        case CoachingEventCode::BrakeLate:     return "Frena antes";
-        case CoachingEventCode::TurnInEarly:   return "Espera el giro";
-        case CoachingEventCode::TurnInLate:    return "Gira antes";
-        case CoachingEventCode::ThrottleEarly: return "Espera acelerador";
-        case CoachingEventCode::ThrottleLate:  return "Acelera antes";
-        case CoachingEventCode::AbsAbuse:      return "Regula ABS";
+        case CoachingEventCode::BrakeEarly:    return Tr(lang, "Alarga frenada", "Brake later");
+        case CoachingEventCode::BrakeLate:     return Tr(lang, "Frena antes", "Brake earlier");
+        case CoachingEventCode::TurnInEarly:   return Tr(lang, "Espera el giro", "Wait turn-in");
+        case CoachingEventCode::TurnInLate:    return Tr(lang, "Gira antes", "Turn in earlier");
+        case CoachingEventCode::ThrottleEarly: return Tr(lang, "Espera acelerador", "Wait throttle");
+        case CoachingEventCode::ThrottleLate:  return Tr(lang, "Acelera antes", "Throttle earlier");
+        case CoachingEventCode::AbsAbuse:      return Tr(lang, "Regula ABS", "Modulate ABS");
         case CoachingEventCode::None:          break;
     }
     return "";

@@ -1,4 +1,5 @@
 #include "audio/tts_engine.hpp"
+#include "core/i18n.hpp"
 
 #include <windows.h>
 #include <audioclient.h>
@@ -52,6 +53,34 @@ void SafeComRelease(T*& ptr) noexcept {
     std::wstring path(exePath, size);
     std::transform(path.begin(), path.end(), path.begin(), ::towlower);
     return path.find(L"iracingsim") != std::wstring::npos;
+}
+
+void SelectSapiVoiceForLanguage(ISpVoice* voice, AppLanguage lang) {
+    if (!voice) return;
+    ISpObjectTokenCategory* category = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_SpObjectTokenCategory, nullptr, CLSCTX_ALL,
+                                IID_ISpObjectTokenCategory, reinterpret_cast<void**>(&category))) || !category) {
+        return;
+    }
+    if (FAILED(category->SetId(SPCAT_VOICES, FALSE))) {
+        category->Release();
+        return;
+    }
+    // Primary language ID: Spanish = 0x0A (e.g. 40A, 80A, C0A, 2C0A), English = 0x09 (e.g. 409, 809)
+    const wchar_t* reqAttr = (lang == AppLanguage::Spanish)
+                                 ? L"Language=C0A;80A;2C0A;40A"
+                                 : L"Language=409;809;C09";
+    IEnumSpObjectTokens* tokens = nullptr;
+    if (SUCCEEDED(category->EnumTokens(reqAttr, nullptr, &tokens)) && tokens) {
+        ISpObjectToken* token = nullptr;
+        ULONG fetched = 0;
+        if (SUCCEEDED(tokens->Next(1, &token, &fetched)) && fetched == 1 && token) {
+            (void)voice->SetVoice(token);
+            token->Release();
+        }
+        tokens->Release();
+    }
+    category->Release();
 }
 
 } // namespace
@@ -110,6 +139,7 @@ bool WindowsNativeTtsBackend::SynthesizePcm(std::string_view text, PcmAudioBuffe
     bool ok = false;
     if (SUCCEEDED(spStream->SetBaseStream(memStream, kWaveFormatExGuid, &wfx))) {
         if (SUCCEEDED(voice->SetOutput(spStream, FALSE))) {
+            SelectSapiVoiceForLanguage(voice, GetActiveLanguage());
             (void)voice->SetRate(2); // Slightly brisk engineer cadence
             const std::wstring wtext = Utf8ToWide(text);
             if (SUCCEEDED(voice->Speak(wtext.c_str(), SPF_DEFAULT, nullptr))) {
@@ -188,8 +218,18 @@ void TtsEngine::SetDuckingConfig(bool enabled, float attenuation) noexcept {
     duckingAttenuation_.store(std::clamp(attenuation, 0.1f, 1.0f), std::memory_order_relaxed);
 }
 
+void TtsEngine::SetOutputDeviceId(std::string deviceId) {
+    std::lock_guard<std::mutex> lock(deviceMutex_);
+    outputDeviceId_ = std::move(deviceId);
+}
+
+std::string TtsEngine::OutputDeviceId() const {
+    std::lock_guard<std::mutex> lock(deviceMutex_);
+    return outputDeviceId_;
+}
+
 std::string TtsEngine::ActiveBackendName() const {
-    return backend_ ? std::string(backend_->Name()) : "Inactivo";
+    return backend_ ? std::string(backend_->Name()) : std::string(Tr("Inactivo", "Inactive"));
 }
 
 void TtsEngine::EnqueueEngineerReply(std::string phrase, float currentDistMeters, float trackLengthMeters) {
@@ -218,8 +258,9 @@ void TtsEngine::WarmupPhraseCache() {
         CoachingEventCode::AbsAbuse
     };
 
+    const AppLanguage lang = GetActiveLanguage();
     for (CoachingEventCode code : kFixedEvents) {
-        const std::string_view phrase = PhraseForCoachingEvent(code);
+        const std::string_view phrase = PhraseForCoachingEvent(code, lang);
         PcmAudioBuffer pcm{};
         if (!phrase.empty() && backend_->SynthesizePcm(phrase, pcm)) {
             phraseCache_.emplace(std::string(phrase), std::move(pcm));
@@ -248,9 +289,18 @@ bool TtsEngine::PlayPcmWasapi(const PcmAudioBuffer& pcm) const {
         cleanup();
         return false;
     }
-    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !device) {
-        cleanup();
-        return false;
+    const std::string preferredOutId = OutputDeviceId();
+    if (!preferredOutId.empty()) {
+        const std::wstring wideId = Utf8ToWide(preferredOutId);
+        if (!wideId.empty()) {
+            (void)enumerator->GetDevice(wideId.c_str(), &device);
+        }
+    }
+    if (!device) {
+        if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !device) {
+            cleanup();
+            return false;
+        }
     }
     if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                 reinterpret_cast<void**>(&audioClient))) || !audioClient) {
@@ -371,8 +421,9 @@ void TtsEngine::WorkerLoop() {
     while (running_.load(std::memory_order_acquire)) {
         if (pipeline_) {
             CoachingEvent evt{};
+            const AppLanguage lang = GetActiveLanguage();
             while (pipeline_->PopCoachingEvent(evt)) {
-                const std::string_view phrase = PhraseForCoachingEvent(evt.code);
+                const std::string_view phrase = PhraseForCoachingEvent(evt.code, lang);
                 if (!phrase.empty()) {
                     AudioCue cue{};
                     cue.phrase = std::string(phrase);

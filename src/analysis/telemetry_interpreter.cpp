@@ -1,4 +1,5 @@
 #include "analysis/telemetry_interpreter.hpp"
+#include "core/i18n.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,7 @@ namespace {
 void EvaluateAbsAbuseAndBrakePlateau(const LapTelemetryData& lap,
                                      const std::vector<float>& deltaCurve,
                                      TelemetryAnalysisResult& out) {
+    const bool en = IsEnglishActive();
     const std::size_t n = lap.size();
     bool inPlateau = false;
     std::size_t plateauStartIdx = 0;
@@ -48,19 +50,39 @@ void EvaluateAbsAbuseAndBrakePlateau(const LapTelemetryData& lap,
         out.absEndDist = bestEndDist;
 
         const float lossEstimate = std::max(bestDeltaJump, 0.18f);
-        char diagBuf[256];
-        std::snprintf(diagBuf, sizeof(diagBuf),
-                      "Meseta de freno al 95-100%% con intervencion continua de ABS (%.2f s) entre %.0f m y %.0f m. "
-                      "El ABS libera presion hidraulica, alarga la frenada y sobrecalienta los neumaticos delanteros.",
-                      maxDurationSec, bestStartDist, bestEndDist);
+        float maxCutInPlateau = 0.0f;
+        if (lap.hasBrakeAbsCutData && lap.brakeAbsCutPct.size() == n) {
+            for (std::size_t i = 0; i < n; ++i) {
+                if (lap.lapDistMeters[i] >= bestStartDist && lap.lapDistMeters[i] <= bestEndDist) {
+                    maxCutInPlateau = std::max(maxCutInPlateau, lap.brakeAbsCutPct[i]);
+                }
+            }
+        }
+        char diagBuf[340];
+        if (maxCutInPlateau > 1.0f) {
+            std::snprintf(diagBuf, sizeof(diagBuf),
+                          en ? "95-100%% brake plateau with sustained ABS intervention (%.2f s, peak ABS pressure cut %.0f%%) between %.0f m and %.0f m. "
+                               "ABS bleeds caliper pressure, lengthens stopping distance, and overheats the front tires."
+                             : "Meseta de freno al 95-100%% con intervencion continua de ABS (%.2f s, recorte maximo de presion ABS %.0f%%) entre %.0f m y %.0f m. "
+                               "El ABS libera presion hidraulica, alarga la frenada y sobrecalienta los neumaticos delanteros.",
+                          maxDurationSec, maxCutInPlateau, bestStartDist, bestEndDist);
+        } else {
+            std::snprintf(diagBuf, sizeof(diagBuf),
+                          en ? "95-100%% brake plateau with sustained ABS intervention (%.2f s) between %.0f m and %.0f m. "
+                               "ABS bleeds caliper pressure, lengthens stopping distance, and overheats the front tires."
+                             : "Meseta de freno al 95-100%% con intervencion continua de ABS (%.2f s) entre %.0f m y %.0f m. "
+                               "El ABS libera presion hidraulica, alarga la frenada y sobrecalienta los neumaticos delanteros.",
+                          maxDurationSec, bestStartDist, bestEndDist);
+        }
 
         out.findings.push_back(TelemetryFinding{
             "ABS_PLATEAU",
             FindingCategory::DriverTechnique,
             FindingSeverity::Critical,
-            "Abuso de ABS / Saturacion de Freno",
+            en ? "ABS Abuse / Brake Saturation" : "Abuso de ABS / Saturacion de Freno",
             diagBuf,
-            "Modula el pedal entre 65% y 80% (umbral optimo del GR86) y considera pastillas Low/Medium Friction si persiste.",
+            en ? "Modulate pedal pressure between 65% and 80% (optimal GR86 threshold) and consider Low/Medium Friction pads if it persists."
+               : "Modula el pedal entre 65% y 80% (umbral optimo del GR86) y considera pastillas Low/Medium Friction si persiste.",
             bestStartDist,
             bestEndDist,
             lossEstimate,
@@ -72,11 +94,11 @@ void EvaluateAbsAbuseAndBrakePlateau(const LapTelemetryData& lap,
 void EvaluateTwoStageBraking(const LapTelemetryData& lap,
                              const std::vector<float>& deltaCurve,
                              TelemetryAnalysisResult& out) {
+    const bool en = IsEnglishActive();
     const std::size_t n = lap.size();
     for (std::size_t i = 5; i + 25 < n; ++i) {
         if (lap.brakePct[i] < 45.0f) continue;
 
-        // Look ahead up to 1.5 seconds (~90 samples) for a significant dip followed by a re-application
         float minVal = lap.brakePct[i];
         std::size_t minIdx = i;
         const std::size_t windowEnd = std::min(n - 1, i + 90);
@@ -97,19 +119,22 @@ void EvaluateTwoStageBraking(const LapTelemetryData& lap,
                 out.hasTwoStageBrake = true;
                 out.twoStageBrakeDist = startD;
 
-                char diagBuf[256];
+                char diagBuf[280];
                 std::snprintf(diagBuf, sizeof(diagBuf),
-                              "Frenada en dos tiempos detectada cerca de %.0f m (caida a %.0f%% y reaplicacion a %.0f%%). "
-                              "Desestabiliza la transferencia de carga delantera antes del giro.",
+                              en ? "Two-stage braking detected near %.0f m (dropped to %.0f%% then reapplied to %.0f%%). "
+                                   "Unsettles front load transfer just before turn-in."
+                                 : "Frenada en dos tiempos detectada cerca de %.0f m (caida a %.0f%% y reaplicacion a %.0f%%). "
+                                   "Desestabiliza la transferencia de carga delantera antes del giro.",
                               startD, minVal, lap.brakePct[j]);
 
                 out.findings.push_back(TelemetryFinding{
                     "TWO_STAGE_BRAKE",
                     FindingCategory::DriverTechnique,
                     FindingSeverity::Warning,
-                    "Frenada en Escalon / Dos Tiempos",
+                    en ? "Two-Stage / Stepped Braking" : "Frenada en Escalon / Dos Tiempos",
                     diagBuf,
-                    "Aplica un pico inicial firme de 70-75% y libera de forma lineal y continua (trail-braking) hacia el vertice.",
+                    en ? "Hit a firm initial peak of 70-75% then bleed pressure linearly and smoothly (trail-braking) into the apex."
+                       : "Aplica un pico inicial firme de 70-75% y libera de forma lineal y continua (trail-braking) hacia el vertice.",
                     startD,
                     endD,
                     lossEstimate,
@@ -125,6 +150,7 @@ void EvaluateTwoStageBraking(const LapTelemetryData& lap,
 
 void EvaluateTrailBrakingAndFrictionCircle(const LapTelemetryData& lap,
                                            TelemetryAnalysisResult& out) {
+    const bool en = IsEnglishActive();
     const std::size_t n = lap.size();
     std::size_t brakingSamples = 0;
     std::size_t corneringSamples = 0;
@@ -153,15 +179,19 @@ void EvaluateTrailBrakingAndFrictionCircle(const LapTelemetryData& lap,
 
     if (brakingSamples >= 10 && corneringSamples >= 10 && overlapPct < 4.5f) {
         out.missingTrailBraking = true;
+        const std::string pctStr = std::to_string(static_cast<int>(std::lround(overlapPct)));
         out.findings.push_back(TelemetryFinding{
             "MISSING_TRAIL_BRAKE",
             FindingCategory::DriverTechnique,
             FindingSeverity::Critical,
-            "Hueco Diagonal en Circulo de Friccion (Sin Trail-Braking)",
-            "Separas completamente la frenada recta del giro (solo un " +
-                std::to_string(static_cast<int>(std::lround(overlapPct))) +
-                "% de solape). Al soltar el freno antes de girar, la suspension delantera del GR86 se descomprime y provoca subviraje de entrada.",
-            "Manten un 10-15% de freno mientras inicias el giro para retener carga en los neumaticos delanteros hasta el vertice.",
+            en ? "Diagonal Gap in Friction Circle (Missing Trail-Braking)"
+               : "Hueco Diagonal en Circulo de Friccion (Sin Trail-Braking)",
+            en ? ("You completely separate straight braking from cornering (only " + pctStr +
+                  "% overlap). Releasing the brakes before turning unloads the GR86 front suspension and induces entry understeer.")
+               : ("Separas completamente la frenada recta del giro (solo un " + pctStr +
+                  "% de solape). Al soltar el freno antes de girar, la suspension delantera del GR86 se descomprime y provoca subviraje de entrada."),
+            en ? "Hold 10-15% brake pressure as you initiate turn-in to keep vertical load on the front tires toward the apex."
+               : "Manten un 10-15% de freno mientras inicias el giro para retener carga en los neumaticos delanteros hasta el vertice.",
             0.0f,
             lap.trackLengthMeters,
             0.22f,
@@ -172,6 +202,7 @@ void EvaluateTrailBrakingAndFrictionCircle(const LapTelemetryData& lap,
 
 void EvaluateEarlyThrottleOnCornerEntry(const LapTelemetryData& lap,
                                         TelemetryAnalysisResult& out) {
+    const bool en = IsEnglishActive();
     const std::size_t n = lap.size();
     for (std::size_t i = 6; i + 5 < n; ++i) {
         const float steerAbs = std::fabs(lap.steerAngleDeg[i]);
@@ -181,7 +212,6 @@ void EvaluateEarlyThrottleOnCornerEntry(const LapTelemetryData& lap,
         const bool buildingLateral = std::fabs(lap.latAccelG[i]) > 0.40f;
 
         if (steeringIncreasing && throttleApplied && buildingLateral && lap.brakePct[i] < 2.0f) {
-            // Confirm it's not a straight/fast sweeper exit by checking steer peaks later
             float maxSteerAhead = steerAbs;
             const std::size_t lookAhead = std::min(n, i + 45);
             for (std::size_t k = i + 1; k < lookAhead; ++k) {
@@ -194,9 +224,12 @@ void EvaluateEarlyThrottleOnCornerEntry(const LapTelemetryData& lap,
                     "EARLY_THROTTLE_DRIVER",
                     FindingCategory::DriverTechnique,
                     FindingSeverity::Warning,
-                    "Acelerador Prematuro antes del Vertice (Error de Tecnica)",
-                    "Aplicas >25% de acelerador mientras aun giras el volante hacia el vertice. Esto descarga el eje delantero y genera subviraje inducido por el piloto (no por el setup).",
-                    "Espera a alcanzar el angulo maximo de volante (vertice) antes de abrir gas; corrige esto antes de ablandar la barra delantera.",
+                    en ? "Premature Throttle Before Apex (Driver Technique)"
+                       : "Acelerador Prematuro antes del Vertice (Error de Tecnica)",
+                    en ? "Applying >25% throttle while still winding in steering toward the apex unloads the front axle and causes driver-induced understeer (not a setup issue)."
+                       : "Aplicas >25% de acelerador mientras aun giras el volante hacia el vertice. Esto descarga el eje delantero y genera subviraje inducido por el piloto (no por el setup).",
+                    en ? "Wait until reaching peak steering angle (apex) before applying throttle; fix this habit before softening the front ARB."
+                       : "Espera a alcanzar el angulo maximo de volante (vertice) antes de abrir gas; corrige esto antes de ablandar la barra delantera.",
                     std::max(0.0f, lap.lapDistMeters[i] - 15.0f),
                     lap.lapDistMeters[i] + 35.0f,
                     0.16f,
@@ -213,6 +246,7 @@ void EvaluateCornerOverSlowingAgainstGhost(const LapTelemetryData& lap,
                                            const std::vector<float>& deltaCurve,
                                            TelemetryAnalysisResult& out) {
     if (!ghost || !ghost->HasActiveGhost() || lap.size() < 40) return;
+    const bool en = IsEnglishActive();
 
     const std::size_t n = lap.size();
     float worstLoss = 0.0f;
@@ -221,7 +255,6 @@ void EvaluateCornerOverSlowingAgainstGhost(const LapTelemetryData& lap,
 
     for (std::size_t i = 10; i + 10 < n; ++i) {
         const float v = lap.speedKmh[i];
-        // Local speed minimum in a corner (<= 115 km/h)
         if (v < 115.0f && v <= lap.speedKmh[i - 3] && v <= lap.speedKmh[i + 3]) {
             const auto gs = ghost->SampleAtLapDistPct(lap.lapDistPct[i]);
             if (!gs.has_value()) continue;
@@ -241,19 +274,22 @@ void EvaluateCornerOverSlowingAgainstGhost(const LapTelemetryData& lap,
         out.overSlowingDist = worstDist;
         out.overSlowingSpeedDeltaKmh = worstSpeedDiff;
 
-        char diagBuf[256];
+        char diagBuf[280];
         std::snprintf(diagBuf, sizeof(diagBuf),
-                      "Velocidad minima en vertice %.1f km/h por debajo de la vuelta de referencia en %.0f m (over-slowing). "
-                      "En el Toyota GR86 (220 bhp) perder momento cinético penaliza toda la recta siguiente.",
+                      en ? "Minimum apex speed %.1f km/h slower than Ghost near %.0f m (over-slowing). "
+                           "In the 220-bhp Toyota GR86, losing momentum costs speed down the entire next straight."
+                         : "Velocidad minima en vertice %.1f km/h por debajo de la vuelta de referencia en %.0f m (over-slowing). "
+                           "En el Toyota GR86 (220 bhp) perder momento cinético penaliza toda la recta siguiente.",
                       worstSpeedDiff, worstDist);
 
         out.findings.push_back(TelemetryFinding{
             "APEX_OVER_SLOWING",
             FindingCategory::DriverTechnique,
             FindingSeverity::Warning,
-            "Caida de Velocidad Minima en Vertice",
+            en ? "Apex Minimum-Speed Drop (Over-Slowing)" : "Caida de Velocidad Minima en Vertice",
             diagBuf,
-            "Suelta el freno progresivamente antes del vertice para llevar 3-5 km/h adicionales de velocidad minima sin perder la linea.",
+            en ? "Release brakes earlier toward the apex to carry 3-5 km/h more minimum speed without blowing the line."
+               : "Suelta el freno progresivamente antes del vertice para llevar 3-5 km/h adicionales de velocidad minima sin perder la linea.",
             std::max(0.0f, worstDist - 35.0f),
             worstDist + 45.0f,
             worstLoss,
@@ -268,6 +304,7 @@ void EvaluateFrontBumpstops(const LapTelemetryData& lap,
                             TelemetryAnalysisResult& out) {
     out.frontBumpstopPenetrationMm = math.maxFrontBumpstopPenetrationMm;
     if (math.maxFrontBumpstopPenetrationMm <= 0.5f) return;
+    const bool en = IsEnglishActive();
 
     float contactDist = 0.0f;
     float endDist = 0.0f;
@@ -280,22 +317,34 @@ void EvaluateFrontBumpstops(const LapTelemetryData& lap,
     }
     out.bumpstopContactDist = contactDist;
 
-    char diagBuf[256];
+    char diagBuf[280];
     std::snprintf(diagBuf, sizeof(diagBuf),
-                  "Contacto fisico con topes de goma delanteros (+%.1f mm sobre el recorrido libre, %.1f%% de la vuelta) cerca de %.0f m. "
-                  "La rigidez delantera se dispara subitamente, saturando el neumatico exterior (snap understeer).",
+                  en ? "Physical front bump-rubber contact (+%.1f mm beyond free travel, %.1f%% of lap) near %.0f m. "
+                       "Front axle rate spikes abruptly, saturating the outside front tire (snap understeer)."
+                     : "Contacto fisico con topes de goma delanteros (+%.1f mm sobre el recorrido libre, %.1f%% de la vuelta) cerca de %.0f m. "
+                       "La rigidez delantera se dispara subitamente, saturando el neumatico exterior (snap understeer).",
                   math.maxFrontBumpstopPenetrationMm, math.bumpstopContactPctOfLap, contactDist);
 
-    char recBuf[200];
-    std::snprintf(recBuf, sizeof(recBuf),
-                  "Reduce Front Bump Rubber Length en el garaje de %.1f mm a %.1f mm (-3 mm) para recuperar recorrido libre.",
-                  setup.frontBumpRubberLengthMm, std::max(5.0f, setup.frontBumpRubberLengthMm - 3.0f));
+    char recBuf[260];
+    if (setup.frontBumpRubberLengthMm > 0.5f) {
+        // Real discrete iRacing GR86 bump rubber options: 0.030 -> 0.025 -> 0.020 -> 0.000
+        const float curMm = setup.frontBumpRubberLengthMm;
+        const float targetMm = (curMm > 27.5f) ? 25.0f : ((curMm > 22.5f) ? 20.0f : 0.0f);
+        std::snprintf(recBuf, sizeof(recBuf),
+                      en ? "Reduce Front Bump Rubber Length in the iRacing garage from %.3f (%.0f mm) to %.3f (%.0f mm) to restore free travel."
+                         : "Reduce Front Bump Rubber Length en el garaje de iRacing de %.3f (%.0f mm) a %.3f (%.0f mm) para recuperar recorrido libre.",
+                      curMm / 1000.0f, curMm, targetMm / 1000.0f, targetMm);
+    } else {
+        std::snprintf(recBuf, sizeof(recBuf),
+                      en ? "Front Bump Rubber is already at 0.000 (0 mm, minimum). Raise front ride height (lower Front Spring Perch Offset -1.0 mm L+R) or stiffen Front Spring Rate / Front Bump Stiffness."
+                         : "Front Bump Rubber ya esta en 0.000 (0 mm, minimo). Sube altura delantera (baja Front Spring Perch Offset -1.0 mm L+R) o endurece Front Spring Rate / Front Bump Stiffness.");
+    }
 
     out.findings.push_back(TelemetryFinding{
         "FRONT_BUMPSTOP_HIT",
         FindingCategory::ChassisSetup,
         FindingSeverity::Critical,
-        "Contacto con Topes de Suspension Delanteros",
+        en ? "Front Suspension Bumpstop Contact" : "Contacto con Topes de Suspension Delanteros",
         diagBuf,
         recBuf,
         contactDist,
@@ -306,6 +355,7 @@ void EvaluateFrontBumpstops(const LapTelemetryData& lap,
 }
 
 void EvaluateDamperHistograms(const MathChannelsData& math, TelemetryAnalysisResult& out) {
+    const bool en = IsEnglishActive();
     const float frontAsym = 0.5f * (math.damperHistograms[0].lowSpeedAsymmetryRatio +
                                     math.damperHistograms[1].lowSpeedAsymmetryRatio);
     const float rearAsym = 0.5f * (math.damperHistograms[2].lowSpeedAsymmetryRatio +
@@ -320,9 +370,11 @@ void EvaluateDamperHistograms(const MathChannelsData& math, TelemetryAnalysisRes
             "DAMPER_FRONT_BUMP_ASYM",
             FindingCategory::ChassisSetup,
             FindingSeverity::Info,
-            "Asimetria de Amortiguador Delantero (Baja Velocidad)",
-            "El histograma delantero muestra mayor resistencia relativa en compresion (Front Bump) frente a extension. Puede provocar subviraje inicial en frenada.",
-            "Ablandar Front Bump Stiffness (-1 a -2 clics) para permitir transferencia de carga mas progresiva.",
+            en ? "Front Damper Low-Speed Asymmetry" : "Asimetria de Amortiguador Delantero (Baja Velocidad)",
+            en ? "Front damper histogram shows excess compression resistance (Front Bump) vs rebound, which can induce initial entry understeer."
+               : "El histograma delantero muestra mayor resistencia relativa en compresion (Front Bump) frente a extension. Puede provocar subviraje inicial en frenada.",
+            en ? "Soften Front Bump Stiffness (-1 to -2 clicks) to allow smoother nose weight transfer."
+               : "Ablandar Front Bump Stiffness (-1 a -2 clics) para permitir transferencia de carga mas progresiva.",
             0.0f,
             0.0f,
             0.10f,
@@ -334,14 +386,271 @@ void EvaluateDamperHistograms(const MathChannelsData& math, TelemetryAnalysisRes
             "DAMPER_REAR_REBOUND_ASYM",
             FindingCategory::ChassisSetup,
             FindingSeverity::Info,
-            "Asimetria de Amortiguador Trasero (Extension Rapida)",
-            "El eje trasero se descomprime rapido en baja velocidad respecto a compresion, descargando el tren posterior al frenar.",
-            "Endurecer Rear Rebound Stiffness (+1 a +2 clics) si percibes nerviosismo en frenada de entrada.",
+            en ? "Rear Damper Fast-Extension Asymmetry" : "Asimetria de Amortiguador Trasero (Extension Rapida)",
+            en ? "Rear axle extends too quickly in low-speed vs compression, unloading the rear tires on corner entry braking."
+               : "El eje trasero se descomprime rapido en baja velocidad respecto a compresion, descargando el tren posterior al frenar.",
+            en ? "Stiffen Rear Rebound (-1 to -2 clicks on GR86 V2: lower clicks = higher extension resistance) if entry instability appears."
+               : "Aumenta resistencia de Rear Rebound (-1 a -2 clics segun Manual GR86 V2) si percibes nerviosismo en frenada de entrada.",
             0.0f,
             0.0f,
             0.10f,
             false
         });
+    }
+}
+
+void EvaluateP1AndCornerInsights(const LapTelemetryData& lap,
+                                 const MathChannelsData& math,
+                                 const gr86::GarageSetup& setup,
+                                 const GhostManager* ghost,
+                                 TelemetryAnalysisResult& out) {
+    const bool en = IsEnglishActive();
+    const std::size_t n = lap.size();
+
+    out.hasRealRideHeightData = math.hasRideHeightMetrics;
+    out.minSplitterRideHeightMm = math.minSplitterRideHeightMm;
+    out.hasBrakeAbsCutData = math.hasBrakeAbsCutMetrics;
+    out.maxBrakeAbsCutPct = math.maxBrakeAbsCutPct;
+    out.hasSteeringTorqueData = math.hasSteeringTorqueMetrics;
+    out.frontTireTorqueDropoffPct = math.frontTireTorqueDropoffPct;
+    out.maxFrontThermalRateCS = math.maxFrontThermalRateCS;
+
+    // 1. Front Splitter Bottoming (CFSRrideHeight < 5 mm)
+    if (math.hasRideHeightMetrics && math.splitterBottomingDetected && lap.splitterRideHeightMm.size() == n) {
+        float minDist = 0.0f;
+        float minVal = 1e6f;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (lap.speedKmh[i] > 25.0f && lap.splitterRideHeightMm[i] < minVal) {
+                minVal = lap.splitterRideHeightMm[i];
+                minDist = lap.lapDistMeters[i];
+            }
+        }
+        char diagBuf[280];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Center front splitter (CFSRrideHeight) drops to %.1f mm (< 5 mm) near %.0f m, contacting the asphalt under load/curbs and disturbing front aero grip."
+                         : "El splitter delantero (CFSRrideHeight) baja hasta %.1f mm (< 5 mm) cerca del metro %.0f, rozando el asfalto bajo carga/pianos y perdiendo apoyo delantero.",
+                      math.minSplitterRideHeightMm, minDist);
+        char recBuf[240];
+        if (setup.frontSpringRateNmm < 77.5f) {
+            std::snprintf(recBuf, sizeof(recBuf),
+                          en ? "Raise front ride height (lower Front Spring Perch Offset -1.0 mm L+R) or stiffen Front Spring Rate from %.0f to %.0f N/mm."
+                             : "Sube altura delantera (baja Front Spring Perch Offset -1.0 mm L+R) o sube Front Spring Rate de %.0f a %.0f N/mm.",
+                          setup.frontSpringRateNmm, gr86::StepFrontSpringRateNmm(setup.frontSpringRateNmm, +1));
+        } else {
+            std::snprintf(recBuf, sizeof(recBuf),
+                          en ? "Front springs are already at max (78 N/mm). Raise front ride height by lowering Front Spring Perch Offset (-1.0 to -2.0 mm L+R)."
+                             : "Los muelles delanteros ya estan al maximo (78 N/mm). Sube la altura delantera bajando Front Spring Perch Offset (-1.0 a -2.0 mm L+R).");
+        }
+        out.findings.push_back(TelemetryFinding{
+            "SPLITTER_BOTTOMING",
+            FindingCategory::ChassisSetup,
+            FindingSeverity::Critical,
+            en ? "Front Splitter Bottoming (CFSRrideHeight)" : "Roce de Splitter Delantero (CFSRrideHeight)",
+            diagBuf,
+            recBuf,
+            std::max(0.0f, minDist - 25.0f),
+            minDist + 25.0f,
+            0.14f,
+            false
+        });
+    }
+
+    // 2. Front Tire Saturation via FFB Torque Dropoff (SteeringWheelTorque)
+    if (math.hasSteeringTorqueMetrics && math.frontTireTorqueDropoffPct > 10.0f &&
+        lap.steeringWheelTorqueNm.size() == n) {
+        float worstDist = 0.0f;
+        float worstDropRatio = 0.0f;
+        for (std::size_t i = 5; i < n; ++i) {
+            const float absLat = std::fabs(lap.latAccelG[i]);
+            const float curSt = std::fabs(lap.steerAngleDeg[i]);
+            const float prevSt = std::fabs(lap.steerAngleDeg[i - 5]);
+            const float curTq = std::fabs(lap.steeringWheelTorqueNm[i]);
+            const float prevTq = std::fabs(lap.steeringWheelTorqueNm[i - 5]);
+            if (absLat > 0.65f && curSt > 20.0f && prevTq > 2.5f && curSt > prevSt + 3.0f && curTq < prevTq * 0.88f) {
+                const float drop = (prevTq - curTq) / prevTq;
+                if (drop > worstDropRatio) {
+                    worstDropRatio = drop;
+                    worstDist = lap.lapDistMeters[i];
+                }
+            }
+        }
+        char diagBuf[300];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Front tire pneumatic-trail saturation detected in %.1f%% of cornering (strongest near %.0f m): steering lock keeps increasing while SteeringWheelTorque drops, meaning the front tires are scrubbing past peak slip angle."
+                         : "Saturacion de neumatico delantero detectada en %.1f%% del apoyo en curva (pico cerca de %.0f m): sigues girando el volante mientras cae el torque FFB (SteeringWheelTorque), señal de sobre-deslizamiento delantero.",
+                      math.frontTireTorqueDropoffPct, worstDist);
+        out.findings.push_back(TelemetryFinding{
+            "FFB_FRONT_SATURATION",
+            FindingCategory::DriverTechnique,
+            FindingSeverity::Warning,
+            en ? "Front Tire Saturation via Steering Torque (FFB)" : "Saturacion Delantera por Torque de Volante (FFB)",
+            diagBuf,
+            en ? "When the wheel goes light mid-corner, unwind 5-10 deg of steering lock and carry a touch more trail-brake on entry to recover front bite."
+               : "Cuando el volante se afloje en mitad de curva, abre 5-10 deg de direccion y sosten un poco mas el trail-braking en entrada para recuperar agarre delantero.",
+            std::max(0.0f, worstDist - 35.0f),
+            worstDist + 45.0f,
+            0.13f,
+            false
+        });
+    }
+
+    // 3. Peak ABS Pressure Cut Spike (even without a 0.25s 100% plateau)
+    if (!out.hasBrakePlateau && math.hasBrakeAbsCutMetrics && math.maxBrakeAbsCutPct > 35.0f &&
+        lap.brakeAbsCutPct.size() == n) {
+        float peakDist = 0.0f;
+        float peakVal = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (lap.brakeAbsCutPct[i] > peakVal) {
+                peakVal = lap.brakeAbsCutPct[i];
+                peakDist = lap.lapDistMeters[i];
+            }
+        }
+        char diagBuf[280];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "ABS cut up to %.0f%% of brake line pressure (avg %.0f%% when active) near %.0f m. Heavy ABS pressure bleed reduces peak deceleration and heats the front tread."
+                         : "El ABS recorto hasta %.0f%% de la presion de frenado (prom %.0f%% al activarse) cerca de %.0f m. Un recorte fuerte alarga la frenada y calienta la banda delantera.",
+                      math.maxBrakeAbsCutPct, math.meanBrakeAbsCutPctWhenActive, peakDist);
+        out.findings.push_back(TelemetryFinding{
+            "ABS_PRESSURE_CUT_SPIKE",
+            FindingCategory::DriverTechnique,
+            FindingSeverity::Warning,
+            en ? "High ABS Hydraulic Cut (BrakeABScutPct)" : "Recorte Alto de Presion ABS (BrakeABScutPct)",
+            diagBuf,
+            en ? "Peak brake around 70-80% and bleed off smoothly as speed drops so ABS stays under 20% cut."
+               : "Frena inicialmente en el umbral del 70-80% y suelta progresivamente al perder velocidad para mantener el recorte ABS por debajo del 20%.",
+            std::max(0.0f, peakDist - 40.0f),
+            peakDist + 40.0f,
+            0.11f,
+            false
+        });
+    }
+
+    // 4. Front Surface Thermal Hotspot (dT/dt at 60Hz)
+    if (math.maxFrontThermalRateCS > 1.5f && math.thermalHotspotDistMeters > 1.0f) {
+        char diagBuf[280];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Sharpest front tire surface heating spike (%.2f C/s) occurs near %.0f m. Repeated thermal spikes degrade front grip across multi-lap stints."
+                         : "El mayor pico de calentamiento superficial delantero (%.2f C/s) ocurre cerca del metro %.0f. Estos picos repetidos degradan el agarre delantero en tandas largas.",
+                      math.maxFrontThermalRateCS, math.thermalHotspotDistMeters);
+        out.findings.push_back(TelemetryFinding{
+            "FRONT_THERMAL_HOTSPOT",
+            FindingCategory::DriverTechnique,
+            FindingSeverity::Info,
+            en ? "Front Tire Thermal Hotspot (60Hz Surface dT/dt)" : "Punto Caliente Termico Delantero (dT/dt 60Hz)",
+            diagBuf,
+            en ? "Avoid scrubbing the front tires with excess steering angle or ABS lockup through this corner to preserve stint pace."
+               : "Evita arrastrar el tren delantero con exceso de volante o activacion de ABS en esta curva para conservar ritmo en carrera.",
+            std::max(0.0f, math.thermalHotspotDistMeters - 40.0f),
+            math.thermalHotspotDistMeters + 40.0f,
+            0.08f,
+            false
+        });
+    }
+
+    // 5 & 6. Corner-by-Corner Diagnostics (Worst Time-Loss Corner + Worst Balance Corner)
+    const auto corners = SegmentLapCorners(lap, math, ghost);
+    if (!corners.empty()) {
+        // 5. Worst corner vs Reference
+        const CornerSegmentMetrics* worstTimeCorner = nullptr;
+        for (const auto& c : corners) {
+            if (c.hasReference && c.sectorTimeDeltaSec > 0.12f) {
+                if (!worstTimeCorner || c.sectorTimeDeltaSec > worstTimeCorner->sectorTimeDeltaSec) {
+                    worstTimeCorner = &c;
+                }
+            }
+        }
+        if (worstTimeCorner != nullptr) {
+            const auto& c = *worstTimeCorner;
+            char diagBuf[320];
+            if (c.hasBrakePointDelta && std::fabs(c.brakePointDeltaM) >= 3.0f) {
+                std::snprintf(diagBuf, sizeof(diagBuf),
+                              en ? "Turn %d (apex %.0f m) is your biggest time loss (+%.2f s vs Reference): braked %+.0f m %s and carried %+.1f km/h at the apex (%.0f km/h)."
+                                 : "La Curva %d (vertice %.0f m) es tu mayor perdida de tiempo (+%.2f s vs Referencia): frenaste %+.0f m %s y pasaste a %+.1f km/h en el vertice (%.0f km/h).",
+                              c.cornerNumber, c.apexDistMeters, c.sectorTimeDeltaSec,
+                              std::fabs(c.brakePointDeltaM),
+                              (c.brakePointDeltaM > 0.0f) ? (en ? "later" : "mas tarde") : (en ? "earlier" : "mas temprano"),
+                              c.apexSpeedDeltaKmh, c.minApexSpeedKmh);
+            } else {
+                std::snprintf(diagBuf, sizeof(diagBuf),
+                              en ? "Turn %d (apex %.0f m) is your biggest time loss (+%.2f s vs Reference), carrying %+.1f km/h at the apex (%.0f km/h, balance K_US %+.1f deg)."
+                                 : "La Curva %d (vertice %.0f m) es tu mayor perdida de tiempo (+%.2f s vs Referencia), pasando a %+.1f km/h en el vertice (%.0f km/h, balance K_US %+.1f deg).",
+                              c.cornerNumber, c.apexDistMeters, c.sectorTimeDeltaSec,
+                              c.apexSpeedDeltaKmh, c.minApexSpeedKmh, c.meanUndersteerDeg);
+            }
+            const char* rec = (c.apexSpeedDeltaKmh < -2.5f)
+                                  ? (en ? "Focus on rolling higher minimum apex speed and earlier throttle commitment exiting this corner."
+                                        : "Concentrate en mantener mayor velocidad minima en el vertice y abrir gas mas temprano al salir de esta curva.")
+                                  : (en ? "Compare brake release and steering trace against the Reference in this corner to tighten your line."
+                                        : "Compara la soltada de freno y traza de volante contra la Referencia en esta curva para cerrar la linea.");
+            out.findings.push_back(TelemetryFinding{
+                "WORST_CORNER_DELTA",
+                FindingCategory::DriverTechnique,
+                FindingSeverity::Warning,
+                en ? ("Biggest Time Loss: Turn " + std::to_string(c.cornerNumber))
+                   : ("Mayor Perdida de Tiempo: Curva " + std::to_string(c.cornerNumber)),
+                diagBuf,
+                rec,
+                c.startDistMeters,
+                c.endDistMeters,
+                c.sectorTimeDeltaSec,
+                c.sectorTimeDeltaSec > 0.15f
+            });
+        }
+
+        // 6. Strongest Understeer or Oversteer/Countersteer corner (signed Ackermann K_US)
+        const CornerSegmentMetrics* worstUsCorner = nullptr;
+        const CornerSegmentMetrics* worstOsCorner = nullptr;
+        for (const auto& c : corners) {
+            if (c.meanUndersteerDeg > 3.0f && (!worstUsCorner || c.meanUndersteerDeg > worstUsCorner->meanUndersteerDeg)) {
+                worstUsCorner = &c;
+            }
+            if (c.meanUndersteerDeg < -1.5f && (!worstOsCorner || c.meanUndersteerDeg < worstOsCorner->meanUndersteerDeg)) {
+                worstOsCorner = &c;
+            }
+        }
+        if (worstOsCorner != nullptr) {
+            const auto& c = *worstOsCorner;
+            char diagBuf[280];
+            std::snprintf(diagBuf, sizeof(diagBuf),
+                          en ? "Turn %d (apex %.0f m) shows pronounced oversteer / counter-steering (signed Ackermann K_US = %.1f deg, peak %.2f G)."
+                             : "La Curva %d (vertice %.0f m) muestra sobreviraje / contravolante marcado (Ackermann con signo K_US = %.1f deg, pico %.2f G).",
+                          c.cornerNumber, c.apexDistMeters, c.meanUndersteerDeg, c.peakLatG);
+            out.findings.push_back(TelemetryFinding{
+                "CORNER_OVERSTEER_COUNTERSTEER",
+                FindingCategory::ChassisSetup,
+                FindingSeverity::Warning,
+                en ? ("Oversteer / Countersteer in Turn " + std::to_string(c.cornerNumber))
+                   : ("Sobreviraje / Contravolante en Curva " + std::to_string(c.cornerNumber)),
+                diagBuf,
+                en ? "Smooth brake release into Turn " + std::to_string(c.cornerNumber) + "; if it persists on clean inputs, soften Rear ARB or lower Rear Rebound (-1/-2 clicks)."
+                   : "Suaviza la soltada de freno en Curva " + std::to_string(c.cornerNumber) + "; si persiste con manejo limpio, ablanda Rear ARB o baja Rear Rebound (-1/-2 clics).",
+                c.startDistMeters,
+                c.endDistMeters,
+                0.12f,
+                false
+            });
+        } else if (worstUsCorner != nullptr) {
+            const auto& c = *worstUsCorner;
+            char diagBuf[280];
+            std::snprintf(diagBuf, sizeof(diagBuf),
+                          en ? "Turn %d (apex %.0f m) shows sustained front understeer (signed Ackermann K_US = +%.1f deg, peak %.2f G)."
+                             : "La Curva %d (vertice %.0f m) muestra subviraje delantero sostenido (Ackermann con signo K_US = +%.1f deg, pico %.2f G).",
+                          c.cornerNumber, c.apexDistMeters, c.meanUndersteerDeg, c.peakLatG);
+            out.findings.push_back(TelemetryFinding{
+                "CORNER_UNDERSTEER_EXCESS",
+                FindingCategory::ChassisSetup,
+                FindingSeverity::Info,
+                en ? ("Mid-Corner Understeer in Turn " + std::to_string(c.cornerNumber))
+                   : ("Subviraje en Apoyo en Curva " + std::to_string(c.cornerNumber)),
+                diagBuf,
+                en ? "Hold light trail-brake to the apex first; if the nose still pushes, soften Front ARB one step or add -0.5 mm Front Toe-out."
+                   : "Sosten un ligero trail-braking hasta el vertice primero; si el morro sigue empujando, ablanda Front ARB un paso o suma -0.5 mm de Front Toe-out.",
+                c.startDistMeters,
+                c.endDistMeters,
+                0.10f,
+                false
+            });
+        }
     }
 }
 
@@ -354,6 +663,7 @@ TelemetryAnalysisResult AnalyzeLapTelemetry(const LapTelemetryData& lap,
     TelemetryAnalysisResult out{};
     if (lap.empty()) return out;
     out.hasValidData = true;
+    const bool en = IsEnglishActive();
 
     const std::vector<float> deltaCurve = (ghost && ghost->HasActiveGhost())
                                               ? ghost->ComputeLapDeltaCurve(lap)
@@ -366,16 +676,17 @@ TelemetryAnalysisResult AnalyzeLapTelemetry(const LapTelemetryData& lap,
     EvaluateCornerOverSlowingAgainstGhost(lap, ghost, deltaCurve, out);
     EvaluateFrontBumpstops(lap, math, setup, out);
     EvaluateDamperHistograms(math, out);
+    EvaluateP1AndCornerInsights(lap, math, setup, ghost, out);
 
-    // Guardrail: Driver technique comes before chassis setup adjustments, then sorted by time impact descending.
+    // Guardrail: Driver technique comes before chassis setup adjustments, then Critical before Warning/Info, then time impact descending.
     std::sort(out.findings.begin(), out.findings.end(), [](const TelemetryFinding& a, const TelemetryFinding& b) {
         if (a.category != b.category) {
             return a.category == FindingCategory::DriverTechnique;
         }
-        if (std::fabs(a.estimatedTimeLossSec - b.estimatedTimeLossSec) > 0.01f) {
-            return a.estimatedTimeLossSec > b.estimatedTimeLossSec;
+        if (a.severity != b.severity) {
+            return static_cast<uint8_t>(a.severity) > static_cast<uint8_t>(b.severity);
         }
-        return static_cast<uint8_t>(a.severity) > static_cast<uint8_t>(b.severity);
+        return a.estimatedTimeLossSec > b.estimatedTimeLossSec;
     });
 
     if (out.findings.empty()) {
@@ -383,9 +694,11 @@ TelemetryAnalysisResult AnalyzeLapTelemetry(const LapTelemetryData& lap,
             "CLEAN_EXECUTION",
             FindingCategory::DriverTechnique,
             FindingSeverity::Info,
-            "Tecnica y Plataforma Estables",
-            "Transiciones suaves de freno a giro (trail-braking consistente), sin saturacion de ABS ni contacto perjudicial con topes delanteros.",
-            "Usa la comparativa de velocidad contra tu vuelta de referencia para raspar decimas en velocidad minima de vertice.",
+            en ? "Stable Technique & Platform" : "Tecnica y Plataforma Estables",
+            en ? "Smooth brake-to-turn-in transitions (consistent trail-braking), no sustained ABS saturation, and no harmful front bumpstop hits."
+               : "Transiciones suaves de freno a giro (trail-braking consistente), sin saturacion de ABS ni contacto perjudicial con topes delanteros.",
+            en ? "Use the Ghost speed trace comparison to shave tenths via higher minimum apex speed."
+               : "Usa la comparativa de velocidad contra tu vuelta de referencia para raspar decimas en velocidad minima de vertice.",
             0.0f,
             lap.trackLengthMeters,
             0.0f,
@@ -397,8 +710,209 @@ TelemetryAnalysisResult AnalyzeLapTelemetry(const LapTelemetryData& lap,
     return out;
 }
 
-const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary() noexcept {
-    static const std::vector<ChartGlossaryEntry> kGlossary = {
+std::vector<CornerSegmentMetrics> SegmentLapCorners(const LapTelemetryData& lap,
+                                                    const MathChannelsData& math,
+                                                    const GhostManager* ghost) {
+    std::vector<CornerSegmentMetrics> corners;
+    const std::size_t n = lap.size();
+    if (n < 30 || lap.lapDistMeters.size() < n || lap.latAccelG.size() < n || lap.speedKmh.size() < n) {
+        return corners;
+    }
+
+    const bool hasGhost = (ghost != nullptr && ghost->HasActiveGhost());
+    const std::vector<float> deltaCurve = hasGhost ? ghost->ComputeLapDeltaCurve(lap)
+                                                   : std::vector<float>(n, 0.0f);
+
+    // Pass 1: Detect contiguous high-lateral-load corner intervals (|LatAccel| > 0.45 G)
+    struct RawInterval {
+        std::size_t startIdx = 0;
+        std::size_t endIdx = 0;
+        int sign = 0; // +1 = left (positive latG/yaw), -1 = right
+    };
+    std::vector<RawInterval> rawIntervals;
+    bool inCorner = false;
+    RawInterval cur{};
+    double latSignSum = 0.0;
+
+    for (std::size_t i = 0; i < n; ++i) {
+        const float spd = FiniteOr(lap.speedKmh[i], 0.0f);
+        const float latG = FiniteOr(lap.latAccelG[i], 0.0f);
+        const float absLat = std::fabs(latG);
+        const int sgn = (latG >= 0.0f) ? 1 : -1;
+
+        if (!inCorner) {
+            if (spd > 20.0f && absLat > 0.45f) {
+                inCorner = true;
+                cur = RawInterval{i, i, sgn};
+                latSignSum = static_cast<double>(latG);
+            }
+        } else {
+            // Split immediately on a sustained opposite-direction turn (chicane / S-bend)
+            const bool directionFlipped = (absLat > 0.45f && sgn != cur.sign);
+            if (spd <= 15.0f || absLat < 0.30f || directionFlipped) {
+                cur.endIdx = (i > cur.startIdx) ? (i - 1) : i;
+                cur.sign = (latSignSum >= 0.0) ? 1 : -1;
+                rawIntervals.push_back(cur);
+                inCorner = false;
+                if (directionFlipped && spd > 20.0f) {
+                    inCorner = true;
+                    cur = RawInterval{i, i, sgn};
+                    latSignSum = static_cast<double>(latG);
+                }
+            } else {
+                cur.endIdx = i;
+                latSignSum += static_cast<double>(latG);
+            }
+        }
+    }
+    if (inCorner) {
+        cur.sign = (latSignSum >= 0.0) ? 1 : -1;
+        rawIntervals.push_back(cur);
+    }
+
+    // Pass 2: Merge short same-direction gaps (< 35 m) such as double-apex corners
+    std::vector<RawInterval> merged;
+    for (const auto& iv : rawIntervals) {
+        if (!merged.empty() && merged.back().sign == iv.sign) {
+            const float gapM = lap.lapDistMeters[iv.startIdx] - lap.lapDistMeters[merged.back().endIdx];
+            if (gapM >= 0.0f && gapM < 35.0f) {
+                merged.back().endIdx = iv.endIdx;
+                continue;
+            }
+        }
+        merged.push_back(iv);
+    }
+
+    // Pass 3: Expand entry/exit windows and compute per-corner metrics
+    int cornerNo = 0;
+    for (const auto& iv : merged) {
+        const float rawLenM = lap.lapDistMeters[iv.endIdx] - lap.lapDistMeters[iv.startIdx];
+        if (rawLenM < 20.0f) continue;
+
+        float peakLat = 0.0f;
+        for (std::size_t k = iv.startIdx; k <= iv.endIdx; ++k) {
+            peakLat = std::max(peakLat, std::fabs(FiniteOr(lap.latAccelG[k], 0.0f)));
+        }
+        if (peakLat < 0.55f) continue;
+
+        // Walk back up to 180 m to capture braking zone entry
+        std::size_t entryIdx = iv.startIdx;
+        const float startRefDist = lap.lapDistMeters[iv.startIdx];
+        while (entryIdx > 0 && (startRefDist - lap.lapDistMeters[entryIdx]) < 180.0f) {
+            const float brk = (entryIdx < lap.brakePct.size()) ? lap.brakePct[entryIdx] : 0.0f;
+            if (brk < 5.0f && entryIdx < iv.startIdx && (iv.startIdx - entryIdx) > 10) {
+                // Stop once we've walked past the beginning of braking
+                if ((entryIdx > 0 ? lap.brakePct[entryIdx - 1] : 0.0f) < 5.0f) {
+                    break;
+                }
+            }
+            --entryIdx;
+        }
+        // If there was no braking at all before this corner, start 30 m before turn-in
+        bool hadBrakeBefore = false;
+        for (std::size_t k = entryIdx; k <= iv.startIdx; ++k) {
+            if (k < lap.brakePct.size() && lap.brakePct[k] > 8.0f) {
+                hadBrakeBefore = true;
+                break;
+            }
+        }
+        if (!hadBrakeBefore) {
+            entryIdx = iv.startIdx;
+            while (entryIdx > 0 && (startRefDist - lap.lapDistMeters[entryIdx]) < 30.0f) {
+                --entryIdx;
+            }
+        }
+
+        // Extend exit up to 50 m after lateral load settles
+        std::size_t exitIdx = iv.endIdx;
+        const float endRefDist = lap.lapDistMeters[iv.endIdx];
+        while (exitIdx + 1 < n && (lap.lapDistMeters[exitIdx] - endRefDist) < 50.0f) {
+            ++exitIdx;
+        }
+
+        CornerSegmentMetrics cm{};
+        cm.cornerNumber = ++cornerNo;
+        cm.isRightTurn = (iv.sign < 0);
+        cm.startDistMeters = lap.lapDistMeters[entryIdx];
+        cm.endDistMeters = lap.lapDistMeters[exitIdx];
+        cm.entrySpeedKmh = lap.speedKmh[entryIdx];
+        cm.peakLatG = peakLat;
+
+        // Minimum speed apex inside [entryIdx, exitIdx]
+        std::size_t apexIdx = iv.startIdx;
+        float minSpd = 1e6f;
+        double usSum = 0.0;
+        std::size_t usCnt = 0;
+        std::size_t absOnCnt = 0;
+        std::size_t brakeOnCnt = 0;
+        float pilotBrakeStartDist = -1.0f;
+
+        for (std::size_t k = entryIdx; k <= exitIdx; ++k) {
+            const float spd = FiniteOr(lap.speedKmh[k], 0.0f);
+            if (spd < minSpd) {
+                minSpd = spd;
+                apexIdx = k;
+            }
+            const float brk = (k < lap.brakePct.size()) ? FiniteOr(lap.brakePct[k], 0.0f) : 0.0f;
+            if (brk > cm.peakBrakePct) cm.peakBrakePct = brk;
+            if (brk > 10.0f) {
+                ++brakeOnCnt;
+                if (pilotBrakeStartDist < 0.0f && k <= iv.endIdx) {
+                    pilotBrakeStartDist = lap.lapDistMeters[k];
+                }
+                if (k < lap.absActive.size() && lap.absActive[k] > 0.5f) {
+                    ++absOnCnt;
+                }
+            }
+            if (lap.hasBrakeAbsCutData && k < lap.brakeAbsCutPct.size()) {
+                cm.peakAbsCutPct = std::max(cm.peakAbsCutPct, FiniteOr(lap.brakeAbsCutPct[k], 0.0f));
+            }
+            if (k >= iv.startIdx && k <= iv.endIdx && k < math.understeerGradientDeg.size()) {
+                usSum += static_cast<double>(math.understeerGradientDeg[k]);
+                ++usCnt;
+            }
+        }
+
+        cm.apexDistMeters = lap.lapDistMeters[apexIdx];
+        cm.minApexSpeedKmh = (minSpd < 1e5f) ? minSpd : cm.entrySpeedKmh;
+        cm.meanUndersteerDeg = (usCnt > 0) ? static_cast<float>(usSum / static_cast<double>(usCnt)) : 0.0f;
+        if (!lap.hasBrakeAbsCutData && brakeOnCnt > 0) {
+            cm.peakAbsCutPct = SafeDivide(static_cast<float>(absOnCnt) * 100.0f, static_cast<float>(brakeOnCnt), 0.0f);
+        }
+
+        if (hasGhost && exitIdx < deltaCurve.size()) {
+            cm.hasReference = true;
+            cm.sectorTimeDeltaSec = deltaCurve[exitIdx] - deltaCurve[entryIdx];
+            float refMinSpd = 1e6f;
+            float refBrakeStartDist = -1.0f;
+            for (std::size_t k = entryIdx; k <= exitIdx; ++k) {
+                if (k >= lap.lapDistPct.size()) break;
+                const auto gs = ghost->SampleAtLapDistPct(lap.lapDistPct[k]);
+                if (!gs.has_value()) continue;
+                const float gSpd = gs->speedMs * 3.6f;
+                if (gSpd < refMinSpd) refMinSpd = gSpd;
+                if (refBrakeStartDist < 0.0f && gs->brake > 0.10f && k <= iv.endIdx) {
+                    refBrakeStartDist = lap.lapDistMeters[k];
+                }
+            }
+            if (refMinSpd < 1e5f) {
+                cm.refMinApexSpeedKmh = refMinSpd;
+                cm.apexSpeedDeltaKmh = cm.minApexSpeedKmh - refMinSpd;
+            }
+            if (pilotBrakeStartDist >= 0.0f && refBrakeStartDist >= 0.0f) {
+                cm.brakePointDeltaM = pilotBrakeStartDist - refBrakeStartDist;
+                cm.hasBrakePointDelta = true;
+            }
+        }
+
+        corners.push_back(cm);
+    }
+
+    return corners;
+}
+
+const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary(AppLanguage lang) noexcept {
+    static const std::vector<ChartGlossaryEntry> kGlossaryEs = {
         {
             "session_manager",
             "Gestor de Sesion, Circuito y Archivos (.ibt / Garage61)",
@@ -524,8 +1038,8 @@ const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary() noexcept {
         },
         {
             "setup_tires",
-            "Calculador de Presion en Frio (Meta 30.0 psi) y Gradiente Lineal OMI / IMO",
-            "Evalua presiones en frio hacia 30.0 psi (207 kPa), ventana termica optima de iRacing (85-105 C) y gradiente lineal de las 3 zonas OMI (izquierda) / IMO (derecha).",
+            "Analisis Empirico de Presiones en Frio y Gradiente Lineal OMI / IMO",
+            "Calcula ajustes de presion en frio segun tu calibracion empirica por barrido .ibt o, si aun no calibraste, por corona plana OMI/IMO (dTp = T_M - (T_O+T_I)/2 ~= 0 C) y gradiente de camber T_I - T_O <= 7 C sin asumir una presion fija.",
             "En las ruedas izquierdas (LF/LR) se lee O M I (Exterior/Centro/Interior) y en las derechas (RF/RR) I M O (Interior/Centro/Exterior), igual que en el garaje de iRacing.",
             "- Ventana termica ideal T_avg: 85 C a 105 C (185-221 F). En clasificacion el agarre maximo llega cerca de 100 C; en carrera evita superar los 100 C para conservar vida util.\n"
             "- Gradiente lineal suave: el centro T_M debe quedar a mitad de camino entre Exterior e Interior (T_M ~= (T_O + T_I)/2). Centro mas caliente que bordes = bajar presion inicial; centro mas frio = subir presion inicial.\n"
@@ -553,21 +1067,178 @@ const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary() noexcept {
             "Te recomendamos asignar botones del volante para 'Push-to-Talk' y 'Alternar HUD / Dashboard', y dejar 'Editar HUD' asignado a una combinacion de teclado comoda cuando ajustas tu layout."
         }
     };
-    return kGlossary;
+
+    static const std::vector<ChartGlossaryEntry> kGlossaryEn = {
+        {
+            "session_manager",
+            "Session, Track & Telemetry Files Manager (.ibt / Garage61)",
+            "Central loader for real telemetry runs and per-lap session selector.",
+            "1) Click 'Open .ibt...' to browse Documents\\iRacing\\telemetry and load a recorded session (enable iRacing telemetry with Alt+L). "
+            "2) You can also load Garage61 JSON exports or drive live so completed laps appear automatically. "
+            "3) Click any lap in the list below to recompute synced traces, coaching interpretation, and suspension reports.",
+            "OUTLAP marks pit exit; INCIDENT marks laps with >=1x (off-track or contact); RECORD/CLEAN marks valid flying laps within pace. "
+            "Technical labs (Fuel/Weight/Rake/Chassis/Aero) aggregate all complete racing laps while filtering out pit-lane and crash-spike 60 Hz samples.",
+            "For qualifying or race setup validation in the GR86, try recording stints of at least 3 clean flying laps in a row with consistent fuel and warm tires."
+        },
+        {
+            "workbench_overview",
+            "Synchronized Telemetry Workbench",
+            "Native telemetry analyzer aligned strictly by track distance (meters), never by elapsed time.",
+            "1) Right-drag or scroll the mouse wheel on any upper plot to zoom into a corner: all 4 distance-aligned traces lock their X-axis together automatically. "
+            "2) Double-click a plot or press 'Reset Zoom' to view the full lap again. "
+            "3) Hover over any curve to synchronize the yellow cursor across all charts and locate the car on the 2D Track Map.",
+            "Upper plots show WHAT you did meter by meter (Speed/Delta, Pedals/ABS, Steering/Yaw, Front Bumpstops). "
+            "The lower 3 charts summarize OVERALL vehicle behavior: combined grip (G-G Friction Circle), hydraulic damper work (Histograms), and time gain/loss sectors (2D Map).",
+            "Always look first where the orange Delta Time trace rises steeply in Chart 1, then check Pedals (Chart 2) and Steering (Chart 3) at that exact meter to pinpoint late braking, ABS abuse, or lack of rotation."
+        },
+        {
+            "delta_speed",
+            "1. Delta Time & Speed vs Ghost Reference",
+            "Compares your live speed (blue) against your Ghost reference lap (white) and plots cumulative time delta (orange).",
+            "Inspect where the orange Delta curve slopes sharply upward. Zoom into that range (e.g. 150 m before/after the apex) or use 'Inspect Zone' from the interpretation panel.",
+            "- Downward orange slope: you are gaining time vs Ghost.\n"
+            "- Upward orange slope: you are losing time in that section.\n"
+            "- If your blue speed dips below white at mid-corner (lower V-min), you over-slowed the apex.\n"
+            "- If you bleed time steadily down the whole following straight, your corner exit momentum suffered.",
+            "With 220 bhp and low downforce, the Toyota GR86 rewards apex minimum speed (momentum) and clean corner exits far more than braking 3 meters deeper."
+        },
+        {
+            "pedals_abs",
+            "2. Pedals (Throttle / Brake) & ABS Intervention",
+            "Overlays throttle (green), brake pressure (red), and yellow-shaded zones where iRacing ABS intervened.",
+            "Examine the shape of the red braking trace: firm initial pressure hit followed by a smooth diagonal release (trail-braking) toward the apex.",
+            "- Flat 95-100% red plateau + yellow ABS shading: hydraulic saturation; ABS dumps caliper pressure, stretches braking distance, and overheats front tires.\n"
+            "- Double red peak (drop to ~20% then brake harder again): two-stage braking from misjudging the brake marker.\n"
+            "- Abrupt green throttle spike followed by a lift mid-corner: premature throttle before the apex.",
+            "Modulate GR86 braking between 65% and 80% max pressure for peak deceleration without triggering ABS. If 75% still trips ABS easily, test Medium or Low Friction pads in the garage."
+        },
+        {
+            "steering_yaw",
+            "3. Steering Wheel Angle & Yaw Rate",
+            "Compares driver steering input (cyan) against actual chassis yaw rotation velocity (purple, Yaw Rate in rad/s).",
+            "Check the relationship between steering angle and yaw rate from brake release at corner entry through mid-corner.",
+            "- High steering (>45-60 deg) while Yaw Rate stays flat or drops: mechanical UNDERSTEER (front tires wash out).\n"
+            "- Sharp Yaw Rate spikes with little steering or counter-steer: OVERSTEER (rear axle sliding).\n"
+            "- Two or three steering corrections mid-corner indicate platform instability.",
+            "Before softening the front ARB for understeer, verify in Pedals that you are not opening throttle before the apex or dumping the brake before turn-in."
+        },
+        {
+            "bumpstop",
+            "4. Math Channel: Front Bumpstop Contact",
+            "Calculates physical front suspension penetration into the progressive bump rubber—a direct trigger of sudden snap understeer.",
+            "Inspect positive peaks rising above the horizontal 0 mm threshold under heavy braking or compressed fast corners.",
+            "- Below 0 mm: suspension riding freely on the spring and damper.\n"
+            "- Positive spikes (> +0.5 mm): front suspension hit the physical bump rubber. Front wheel rate jumps instantly, saturating the outside front tire (snap understeer).",
+            "If bumpstop contact happens frequently mid-corner or under braking, REDUCE 'Front Bump Rubber Length' in the GR86 garage (e.g., 20 mm -> 17 mm) or stiffen Front Spring Rate slightly (rear has NO adjustable bump rubbers)."
+        },
+        {
+            "friction_circle",
+            "5A. G-G Diagram (Friction Circle)",
+            "2D scatter plot of Lateral G vs Longitudinal G revealing trail-braking efficiency relative to the tire's adhesion circle.",
+            "Look at the overall shape of the blue sample cloud compared with the outer gray grip envelope.",
+            "- Skilled drivers fill the lower diagonal quadrants (-Long G + +/-Lat G), blending braking and turning together (trail-braking).\n"
+            "- A '+' cross shape with empty lower diagonals shows braking strictly in a straight line and releasing completely before turning.",
+            "Use the full tire grip circle by bleeding 10-15% brake pressure into turn-in to pin the GR86 nose and rotate cleanly without scrubbing."
+        },
+        {
+            "damper_histogram",
+            "5B. Damper Velocity Histogram",
+            "Percentage time distribution of shock velocities from -150 mm/s (rebound/extension) to +150 mm/s (bump/compression).",
+            "Compare front axle bars (blue) with the rear curve (orange) and inspect low-speed symmetry inside the +/-25 mm/s yellow markers.",
+            "- Centered bell near 0 mm/s and balanced compression/rebound (< +/-18%): healthy damping balance.\n"
+            "- Strong positive front asymmetry (> +18%): low-speed bump too stiff (resists weight transfer under braking / harsh on curbs).\n"
+            "- Strong negative rear asymmetry (< -18%): rear rebound releases too quickly (rear lifts sharply under braking).",
+            "Low speed (+/-25 mm/s) controls body roll/pitch via Bump/Rebound clicks. High speed (>25 mm/s) reflects bumps and curbs governed mostly by springs."
+        },
+        {
+            "track_map",
+            "5C. 2D Track Map",
+            "Closed geometric circuit reconstruction integrating speed and yaw rate, color-coded by sectors gaining or losing time vs Ghost.",
+            "Hover your mouse over any upper telemetry trace to move the yellow diamond marker synchronously along the 2D Track Map.",
+            "- Green dots: sectors where you gain time against the reference lap.\n"
+            "- Red dots: corners or straights where you lose time to the Ghost.",
+            "Use the 2D map to match a delta-loss slope or bumpstop spike directly to the exact corner on track."
+        },
+        {
+            "interpretation_panel",
+            "Trackside Engineer Interpretation (Pedagogical Diagnostics)",
+            "Analytical rule engine translating curve anomalies into plain-language guidance, always prioritizing driver technique before mechanical setup changes.",
+            "1) Read cards top-to-bottom: they are ranked with [DRIVER] technique issues first, [CHASIS GR86] setup items second, sorted by estimated lap-time loss.\n"
+            "2) Click 'Inspect Zone' on any card to zoom the Telemetry Workbench straight to that section of track.",
+            "Whenever a critical [DRIVER] issue appears (such as 'ABS Abuse', 'Missing Trail-Braking', or 'Premature Throttle'), that input habit creates artificial understeer or tire overheating.\n"
+            "Once [DRIVER] items are clear and [GR86 CHASSIS] items remain, garage changes will work predictably.",
+            "Fix cockpit driving cues with the live HUD first before applying garage setup clicks."
+        },
+        {
+            "setup_panel",
+            "Toyota GR86 Setup & Tire Pressure Calculator",
+            "GR86-specific deterministic engineering engine validating the stint, computing target cold tire pressures, and proposing legal suspension tweaks.",
+            "1) Check the stint banner to verify full validation (>=3 clean consistent laps) vs advisory inspection (1-2 laps or incidents).\n"
+            "2) Inspect the setup parsed from the .ibt, measured corner-phase balance, and proposed changes table.\n"
+            "3) Optionally save profiles to local SQLite storage.",
+            "Strictly enforces GR86 physics in iRacing: 50.0% locked Brake Bias, front-only Bump Rubbers, 50.0% Cross Weight, zero negative Rear Toe-out, and discrete 5/10/15 deg Rear Wing settings.",
+            "Apply one main mechanical change per stint (at most two if on separate axles or tire pressures) to verify feel cleanly on track."
+        },
+        {
+            "setup_balance",
+            "Deterministic Balance, Systemic View (% RSD) & 6 Garage Sections",
+            "Evaluates the GR86 as a coupled system combining ARBs, Springs, Perch Offsets/Rake, Front Bumpstops, Dampers, Alignment, Rear Wing, and F8 dials.",
+            "1) Check 'Front % RSD' (front roll stiffness distribution from ARBs + Springs + Bumpstops) and the Phase Matrix to avoid stacking understeer or oversteer across systems.\n"
+            "2) Check all 3 derived math channels (Optimal Beta vs Peak G, Ackermann Gradient +US/-OS, and Thermal Rate dT/dt).\n"
+            "3) Review the 6-Garage-Sections Audit for what works vs what to adjust.",
+            "- Entry Understeer: soften Front Bump (-2 clicks) or raise Rear Rebound (+2 clicks).\n"
+            "- Entry Oversteer (GR86 V2 Manual): lower Rear Rebound (-2 clicks for stronger extension control) and raise Rear Perch Offset (+1.0 mm L+R).\n"
+            "- Exit Oversteer: soften Rear Spring Rate and stiffen Rear Bump (+2 clicks for traction).\n"
+            "- Exit Understeer: raise Front Rebound (+2 clicks) and soften Rear Bump (-2 clicks).",
+            "If the systemic matrix flags >12% net shift in one phase, apply Priority Step 1 (Bumpstop/ARBs/Pressures) first, run 3 clean laps, then apply Step 2 only if needed."
+        },
+        {
+            "setup_tires",
+            "Empirical Cold Pressure & Linear OMI / IMO Crown Analysis",
+            "Computes cold pressure targets from your .ibt empirical Pressure Sweep calibration, or equalizes L/R hot axle grip with flat OMI/IMO crowns (dTp ~= 0 C) and T_I - T_O <= 7 C without inventing a fixed pressure.",
+            "Left tires (LF/LR) display O M I (Outer/Middle/Inner) and right tires (RF/RR) display I M O (Inner/Middle/Outer), matching the iRacing garage.",
+            "- Optimal T_avg window: 85 C to 105 C (185-221 F). Peak qualifying grip sits near 100 C; keep race stint averages <= 100 C for longevity.\n"
+            "- Smooth linear crown: middle T_M should track the midpoint (T_O + T_I)/2. Hot center = lower cold psi; cool center = raise cold psi.\n"
+            "- Camber spread (7 C rule): inner should be warmest (T_I > T_O), keeping T_I - T_O <= 7 C.",
+            "Always read carcass temps (CL/CM/CR) when available and watch dT/dt (>0.5 G) to see which corner is cooking front tires."
+        },
+        {
+            "ai_terminal",
+            "AI Trackside Engineer (Local Ollama / Google Gemini with Systemic Dossier)",
+            "Senior engineering assistant fed with the full Systemic Dossier (6 garage sections, % RSD, 3 math channels, OMI/IMO, and full-stint lap progression) guarded by strict GR86 rules.",
+            "1) Select 'Ollama (Local Loopback)' or 'Google Gemini API' (configure key/model in Settings).\n"
+            "2) Ask about cross-coupled root causes, low-speed vs high-speed trade-offs, Step 1 vs Step 2 test plans, or F8 ABS/TC dials.",
+            "If the LLM times out or is unreachable, Level-1 Deterministic Fallback responds cleanly without freezing the UI. Illegal setup hallucinations are blocked automatically.",
+            "Ask the AI Engineer to compare your optimal Beta, Ackermann Gradient, and dT/dt metrics to separate driving limits from chassis setup."
+        },
+        {
+            "settings_panel",
+            "Settings: Keyboard, Wheel Buttons, HUD Overlays, Language & Logs",
+            "Persistent configuration saved in %LOCALAPPDATA%\\RacingBuddy\\settings.json with all shortcuts unbound by default to avoid iRacing conflicts.",
+            "1) Choose Language (Español / English) and Unit System (Metric / Imperial).\n"
+            "2) Click 'Assign' next to any action (Toggle HUD, Edit HUD, Push-to-Talk) and press any key combo or DirectInput8 wheel/button-box button.\n"
+            "3) Toggle Piper/Whisper local voice engines and async disk logging verbosity.",
+            "Shortcuts start Unbound deliberately so nothing collides with iRacing keybinds (e.g. Alt+K).\n"
+            "Logs write asynchronously to %LOCALAPPDATA%\\RacingBuddy\\logs\\racingbuddy.log without touching the 60 Hz hot path.",
+            "Bind wheel buttons to Push-to-Talk and Toggle HUD/Dashboard, and bind Edit HUD to a comfortable keyboard combo when arranging your overlay layout."
+        }
+    };
+
+    return IsEnglish(lang) ? kGlossaryEn : kGlossaryEs;
 }
 
-const ChartGlossaryEntry* LookupGlossaryEntry(std::string_view key) noexcept {
-    for (const auto& entry : GetTelemetryChartGlossary()) {
+const ChartGlossaryEntry* LookupGlossaryEntry(std::string_view key, AppLanguage lang) noexcept {
+    for (const auto& entry : GetTelemetryChartGlossary(lang)) {
         if (entry.key == key) return &entry;
     }
     return nullptr;
 }
 
-std::string_view LookupGlossaryTooltip(std::string_view key) noexcept {
-    if (const auto* entry = LookupGlossaryEntry(key)) {
+std::string_view LookupGlossaryTooltip(std::string_view key, AppLanguage lang) noexcept {
+    if (const auto* entry = LookupGlossaryEntry(key, lang)) {
         return entry->explanation;
     }
-    return "Sin descripcion disponible.";
+    return Tr(lang, "Sin descripcion disponible.", "No description available.");
 }
 
 } // namespace rb

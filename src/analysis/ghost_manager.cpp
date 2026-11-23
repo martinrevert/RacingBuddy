@@ -32,6 +32,47 @@ constexpr float kDegToRad = 0.0174532925f;
 
 } // namespace
 
+bool GhostManager::IsLapEligibleForGhost(const LapTelemetryData& lap) noexcept {
+    return lap.isValid && !lap.isOutLap && !lap.isInLap && !lap.isPaceLap &&
+           !lap.isIncomplete && !lap.isFirstLaunchLap &&
+           lap.incidentCount == 0 && lap.lapTimeSeconds > 5.0f && lap.size() >= 2;
+}
+
+bool GhostManager::IsValidGhostSampleSet(float lapTimeSeconds,
+                                         const std::vector<GhostSample>& samples,
+                                         float trackLengthMeters) noexcept {
+    if (samples.size() < 2 || !std::isfinite(lapTimeSeconds) || lapTimeSeconds < 12.0f) {
+        return false;
+    }
+    if (trackLengthMeters > 100.0f) {
+        const float avgSpeedMs = trackLengthMeters / lapTimeSeconds;
+        // GR86 physical ceiling is well below 80 m/s (288 km/h) lap-average
+        if (!std::isfinite(avgSpeedMs) || avgSpeedMs > 80.0f) {
+            return false;
+        }
+    }
+    float minPct = 1.0f;
+    float maxPct = 0.0f;
+    float minElapsed = samples.front().elapsedTimeSec;
+    float maxElapsed = samples.back().elapsedTimeSec;
+    for (const auto& s : samples) {
+        if (!std::isfinite(s.lapDistPct) || !std::isfinite(s.elapsedTimeSec)) {
+            return false;
+        }
+        minPct = std::min(minPct, s.lapDistPct);
+        maxPct = std::max(maxPct, s.lapDistPct);
+        minElapsed = std::min(minElapsed, s.elapsedTimeSec);
+        maxElapsed = std::max(maxElapsed, s.elapsedTimeSec);
+    }
+    if ((maxPct - minPct) < 0.85f) {
+        return false;
+    }
+    if (minElapsed > 5.0f || maxElapsed < 0.70f * lapTimeSeconds || maxElapsed > lapTimeSeconds + 3.0f) {
+        return false;
+    }
+    return true;
+}
+
 std::vector<GhostSample> GhostManager::BuildGhostSamplesFromLap(const LapTelemetryData& lap) {
     std::vector<GhostSample> out;
     const std::size_t n = lap.size();
@@ -65,8 +106,9 @@ std::vector<GhostSample> GhostManager::BuildGhostSamplesFromLap(const LapTelemet
 
 Result<void> GhostManager::SetActiveGhost(int64_t trackId,
                                           float lapTimeSeconds,
-                                          std::vector<GhostSample> samples) {
-    if (samples.size() < 2 || lapTimeSeconds <= 0.0f) {
+                                          std::vector<GhostSample> samples,
+                                          float trackLengthMeters) {
+    if (!IsValidGhostSampleSet(lapTimeSeconds, samples, trackLengthMeters)) {
         return ErrorCode::InvalidArgument;
     }
     std::sort(samples.begin(), samples.end(), [](const GhostSample& a, const GhostSample& b) {
@@ -79,7 +121,7 @@ Result<void> GhostManager::SetActiveGhost(int64_t trackId,
 }
 
 bool GhostManager::ConsiderCompletedLap(const LapTelemetryData& lap, StorageRepository* repo) {
-    if (!lap.isValid || lap.isOutLap || lap.isFirstLaunchLap || lap.incidentCount > 0 || lap.lapTimeSeconds <= 5.0f || lap.size() < 2) {
+    if (!IsLapEligibleForGhost(lap)) {
         return false;
     }
 
@@ -91,7 +133,7 @@ bool GhostManager::ConsiderCompletedLap(const LapTelemetryData& lap, StorageRepo
     }
 
     auto ghostSamples = BuildGhostSamplesFromLap(lap);
-    if (ghostSamples.size() < 2) {
+    if (!IsValidGhostSampleSet(lap.lapTimeSeconds, ghostSamples, lap.trackLengthMeters)) {
         return false;
     }
 
@@ -105,14 +147,16 @@ bool GhostManager::ConsiderCompletedLap(const LapTelemetryData& lap, StorageRepo
     return true;
 }
 
-Result<bool> GhostManager::LoadBestFromRepository(StorageRepository& repo, int64_t trackId) {
+Result<bool> GhostManager::LoadBestFromRepository(StorageRepository& repo,
+                                                  int64_t trackId,
+                                                  float trackLengthMeters) {
     auto recRes = repo.LoadBestGhostForTrack(trackId);
     if (!recRes) return recRes.error();
     if (!recRes.value().has_value()) return false;
 
     const auto& rec = recRes.value().value();
-    auto setRes = SetActiveGhost(rec.trackId, rec.lapTimeSeconds, rec.samples);
-    if (!setRes) return setRes.error();
+    auto setRes = SetActiveGhost(rec.trackId, rec.lapTimeSeconds, rec.samples, trackLengthMeters);
+    if (!setRes) return false;
     return true;
 }
 

@@ -7,10 +7,10 @@
 #include "analysis/telemetry_interpreter.hpp"
 #include "core/input_bindings.hpp"
 #include "core/input_manager.hpp"
-#include "core/telemetry_source.hpp"
 #include "core/telemetry_types.hpp"
 #include "db/storage_repository.hpp"
 #include "ui/dashboard_panels.hpp"
+#include "ui/empirical_lab_view.hpp"
 #include "ui/hud_layout.hpp"
 #include "ui/hud_renderer.hpp"
 #include "ui/interpretation_view.hpp"
@@ -28,6 +28,13 @@ namespace rb::ui {
 enum class UIMode : uint8_t {
     InCarHud = 0,
     GarageDashboard = 1
+};
+
+enum class ReferenceSelectionMode : uint8_t {
+    AutoRecordOrTrackBest = 0,
+    SessionLap = 1,
+    HistoricalDbBest = 2,
+    ImportedExternalGhost = 3
 };
 
 class UIController {
@@ -62,8 +69,6 @@ public:
         return req;
     }
 
-    // Loads a synthetic scenario or external file into the Garage Dashboard
-    void LoadSyntheticScenario(SyntheticScenario scenario);
     void ClearSessionData();
     void IngestCompletedLiveLap(LapTelemetryData lap);
     bool LoadIbtFromPath(const std::string& pathUtf8);
@@ -72,6 +77,13 @@ public:
     void Render(const TelemetrySnapshot& snapshot, bool pttActive);
 
     [[nodiscard]] const TelemetryRecording& Recording() const noexcept { return recording_; }
+    [[nodiscard]] const TelemetryAnalysisResult& CurrentAnalysis() const noexcept { return currentAnalysis_; }
+    [[nodiscard]] const SetupDiagnosticReport& CurrentSetupReport() const noexcept { return currentSetupReport_; }
+    [[nodiscard]] const std::vector<CornerSegmentMetrics>& CurrentCorners() const noexcept { return currentCorners_; }
+    [[nodiscard]] float HistoricalTrackRecordSec() const noexcept { return historicalTrackRecordSec_; }
+    [[nodiscard]] float ActiveGhostLapSec() const noexcept { return ghostManager_.ActiveLapTimeSeconds(); }
+    [[nodiscard]] const std::string& ActiveGhostOrigin() const noexcept { return activeGhostOriginDesc_; }
+    [[nodiscard]] uint64_t ContextRevision() const noexcept { return contextRevision_; }
     [[nodiscard]] int SelectedLapIndex() const noexcept { return selectedLapIdx_; }
 
 private:
@@ -79,7 +91,11 @@ private:
     void RenderGarageDashboard();
     void RenderSessionManagerPanel();
     void RenderPlaceholderPanels();
-    void SelectLap(int index);
+    void SelectLap(int index, bool persistStint = true);
+    void ReloadActiveTireCalibration();
+    [[nodiscard]] int FindSessionRecordLapIndex() const noexcept;
+    void ApplySelectedReferenceGhost();
+    bool ImportExternalGhostFromPath(const std::string& pathUtf8, bool isIbt);
 
     UIMode currentMode_ = UIMode::GarageDashboard;
     bool manualDashboardOverride_ = true;
@@ -93,6 +109,7 @@ private:
     AppSettings settings_{};
     InputManager* inputManager_ = nullptr;
     bool focusSettingsRequested_ = false;
+    bool focusEmpiricalLabRequested_ = false;
     bool showSettingsWindow_ = true;
     bool reloadVoiceBackendsRequested_ = false;
 
@@ -102,13 +119,25 @@ private:
     MathChannelsData currentMath_;
     TelemetryAnalysisResult currentAnalysis_;
     SetupDiagnosticReport currentSetupReport_;
+    std::vector<CornerSegmentMetrics> currentCorners_;
+    float historicalTrackRecordSec_ = 0.0f;
+    uint64_t contextRevision_ = 0;
+    std::optional<TireCalibrationProfile> activeTireCalibration_;
 
     int selectedLapIdx_ = -1;
-    int selectedScenarioIdx_ = 0;
-    char filePathBuf_[512]{};
-    std::string statusMessage_ = "Listo. Selecciona un escenario GR86 o importa un archivo .ibt / Garage61.";
+    ReferenceSelectionMode refMode_ = ReferenceSelectionMode::AutoRecordOrTrackBest;
+    int refSessionLapIdx_ = -1;
+    bool hasExternalGhost_ = false;
+    int64_t externalGhostTrackId_ = 0;
+    float externalGhostLapTimeSec_ = 0.0f;
+    std::vector<GhostSample> externalGhostSamples_;
+    std::string externalGhostLabel_;
+    std::string activeGhostOriginDesc_;
+    std::string loadedFileName_;
+    std::string statusMessage_ = "Sin telemetria cargada. Conecta iRacing o abre un archivo .ibt / Garage61 JSON.";
 
     TelemetryWorkbenchView workbenchView_;
+    EmpiricalLabView empiricalLabView_;
     InterpretationView interpretationView_;
     SetupView setupView_;
     SettingsView settingsView_;

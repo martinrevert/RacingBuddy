@@ -127,6 +127,33 @@ struct SystemicBalanceAnalysis {
   bool hasStackingRisk = false;
 };
 
+struct StintAggregateSummary {
+  bool valid = false;
+  int32_t totalRecordingLaps = 0;
+  int32_t lapsAggregated = 0;
+  int32_t refuelStops = 0;
+  float fuelBurnPerLapL = 0.0f;
+  float totalFuelUsedL = 0.0f;
+  float weightLossKg = 0.0f;
+  float estimatedLapsRemaining = 0.0f;
+  float noseWeightStartPct = 53.5f;
+  float noseWeightEndPct = 53.5f;
+  float noseWeightDriftPct = 0.0f;
+  float rakeStartMm = 0.0f;
+  float rakeEndMm = 0.0f;
+  float rakeDriftMm = 0.0f;
+  float frontRhRiseMm = 0.0f;
+  float rearRhRiseMm = 0.0f;
+  float rollGradientDegPerG = 0.0f;
+  float measuredFrontRollSharePct = 55.0f;
+  float brakingDiveMm = 0.0f;
+  float lowSpeedUndersteerDeg = 0.0f;
+  float highSpeedUndersteerDeg = 0.0f;
+  float aeroBalanceShiftDeg = 0.0f;
+  float topSpeedKmh = 0.0f;
+  float rearAeroSquatMm = 0.0f;
+};
+
 struct SetupDiagnosticReport {
   bool validForSetupWork = false;
   bool hasAnalyzedLap = false;
@@ -134,6 +161,7 @@ struct SetupDiagnosticReport {
   StintValidationResult stint;
   TireDiagnosticSummary tires;
   ChassisBalanceMetrics balance;
+  StintAggregateSummary stintAggregate;
   gr86::GarageSetup proposedSetup;
   std::vector<SetupChangeProposal> proposals;
   std::array<GarageSectionAssessment, 6> sectionAssessments{};
@@ -147,8 +175,9 @@ struct SetupDiagnosticReport {
 [[nodiscard]] SetupDiagnosticReport
 DiagnoseGr86Setup(const TelemetryRecording &recording,
                   const TelemetryAnalysisResult *lapAnalysis = nullptr,
-                                                      int selectedLapIndex = -1,
-                                                      UnitSystem unitSystem = UnitSystem::Metric);
+                  int selectedLapIndex = -1,
+                  UnitSystem unitSystem = UnitSystem::Metric,
+                  const TireCalibrationProfile *calibration = nullptr);
 
                                                       // Validates a single
                                                       // setup proposal against

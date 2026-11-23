@@ -2,6 +2,7 @@
 
 #include "analysis/ghost_manager.hpp"
 #include "analysis/math_channels.hpp"
+#include "analysis/telemetry_interpreter.hpp"
 #include "core/telemetry_types.hpp"
 #include "core/unit_system.hpp"
 
@@ -91,6 +92,7 @@ private:
     std::vector<float> trackOutlineX_;
     std::vector<float> trackOutlineY_;
     std::vector<float> damperBinCenters_;
+    std::vector<CornerSegmentMetrics> corners_;
 };
 
 } // namespace rb::ui

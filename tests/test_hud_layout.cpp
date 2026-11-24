@@ -15,6 +15,10 @@ TEST_CASE("HudLayoutConfig persists overlay coordinates across sessions and clam
     cfg.pedals = {0.78f, 0.65f};
     cfg.coachingToast = {0.52f, 0.31f};
     cfg.pttIndicator = {-0.50f, 1.50f}; // Out of bounds -> should clamp cleanly
+    cfg.showDeltaBar = false;
+    cfg.showPedals = true;
+    cfg.showCoachingToast = false;
+    cfg.showPttIndicator = true;
 
     REQUIRE(rb::ui::SaveHudLayoutFile(layoutPath, cfg).has_value());
 
@@ -32,4 +36,15 @@ TEST_CASE("HudLayoutConfig persists overlay coordinates across sessions and clam
     REQUIRE(loaded.coachingToast.y == Catch::Approx(0.31f));
     REQUIRE(loaded.pttIndicator.x == Catch::Approx(0.03f));
     REQUIRE(loaded.pttIndicator.y == Catch::Approx(0.96f));
+    REQUIRE_FALSE(loaded.showDeltaBar);
+    REQUIRE(loaded.showPedals);
+    REQUIRE_FALSE(loaded.showCoachingToast);
+    REQUIRE(loaded.showPttIndicator);
+
+    auto resetCfg = loaded;
+    resetCfg.ResetDefaults();
+    REQUIRE(resetCfg.showDeltaBar);
+    REQUIRE(resetCfg.showPedals);
+    REQUIRE(resetCfg.showCoachingToast);
+    REQUIRE(resetCfg.showPttIndicator);
 }

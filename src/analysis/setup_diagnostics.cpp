@@ -621,12 +621,20 @@ ExtractPhaseMetrics(const LapTelemetryData &lap, const MathChannelsData &math) {
         m.pushOnExitScore += 1.0f;
     }
 
-    // 4. High-speed aero (>125 km/h in corner)
-    if (lap.speedKmh[i] > 125.0f && absLatG > 0.60f && steerAbs > 5.0f) {
+    // 4. High-speed aero (>125 km/h in loaded corner, >= 0.70 G to ignore straight-line kinks)
+    // Filter out normal turn-in yaw lead (tire relaxation) and banked-corner Ackermann offset (~ -1.0..-1.5 deg):
+    // require genuine high-speed rear over-rotation (yawRatio > 1.32 & yawAbs > 0.25), deep countersteer (usGrad < -2.2),
+    // or sustained chassis slip angle (|beta| > 4.5 deg).
+    if (lap.speedKmh[i] > 125.0f && absLatG > 0.70f && steerAbs > 5.0f) {
       ++aeroCount;
-      if ((yawRatio < 0.88f && slipAbs > 1.8f) || (usGrad > 1.8f))
+      if ((yawRatio < 0.86f && slipAbs > 2.0f) || (usGrad > 2.2f))
         m.aeroUndersteerScore += 1.0f;
-      if ((yawRatio > 1.18f) || (usGrad < -1.0f))
+      const float absBeta = (i < math.vehicleSlipAngleBetaDeg.size())
+                                ? std::fabs(math.vehicleSlipAngleBetaDeg[i])
+                                : 0.0f;
+      if ((yawRatio > 1.32f && yawAbs > 0.25f) ||
+          (usGrad < -2.2f && yawAbs > 0.20f) ||
+          (absBeta > 4.5f && yawAbs > 0.22f))
         m.aeroRearInstabilityScore += 1.0f;
     }
   }
@@ -643,9 +651,12 @@ ExtractPhaseMetrics(const LapTelemetryData &lap, const MathChannelsData &math) {
     m.powerOversteerScore /= static_cast<float>(exitCount);
     m.pushOnExitScore /= static_cast<float>(exitCount);
   }
-  if (aeroCount > 0) {
+  if (aeroCount >= 30) {
     m.aeroUndersteerScore /= static_cast<float>(aeroCount);
     m.aeroRearInstabilityScore /= static_cast<float>(aeroCount);
+  } else {
+    m.aeroUndersteerScore = 0.0f;
+    m.aeroRearInstabilityScore = 0.0f;
   }
 
   return m;
@@ -1380,33 +1391,62 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       false});
                                             }
 
-                                            // Scenario 7: High-Speed Aero Understeer (>125 km/h)
-                                            if (m.aeroUndersteerScore > 0.12f &&
-                                                report.proposedSetup.rearWingAngle != gr86::RearWingAngle::Deg5) {
-                                              const auto curWing = report.proposedSetup.rearWingAngle;
+                                            // Scenarios 7 & 8: High-Speed Aero Balance & GR86 Drag Awareness (>125 km/h)
+                                            // Mutually exclusive net-balance check + fast-track drag guard (>=195 km/h, e.g. Watkins Glen, Spa, Monza).
+                                            float lapTopSpeedKmh = 0.0f;
+                                            for (float spd : refLap.speedKmh) {
+                                              if (spd > lapTopSpeedKmh) lapTopSpeedKmh = spd;
+                                            }
+                                            if (report.stintAggregate.valid && report.stintAggregate.topSpeedKmh > lapTopSpeedKmh) {
+                                              lapTopSpeedKmh = report.stintAggregate.topSpeedKmh;
+                                            }
+                                            const bool isHighSpeedDragTrack = (lapTopSpeedKmh >= 195.0f);
+                                            const auto curWing = report.proposedSetup.rearWingAngle;
+                                            const float instabilityTrigger =
+                                                (isHighSpeedDragTrack && curWing == gr86::RearWingAngle::Deg10)
+                                                    ? 0.38f
+                                                    : (isHighSpeedDragTrack ? 0.28f : 0.22f);
+
+                                            const bool needLessWingForPush =
+                                                (m.aeroUndersteerScore > 0.16f &&
+                                                 m.aeroUndersteerScore > m.aeroRearInstabilityScore + 0.05f);
+                                            const bool needLessWingForDrag =
+                                                (isHighSpeedDragTrack &&
+                                                 curWing != gr86::RearWingAngle::Deg5 &&
+                                                 m.aeroRearInstabilityScore < 0.08f);
+                                            const bool needMoreWingForStability =
+                                                (m.aeroRearInstabilityScore > instabilityTrigger &&
+                                                 m.aeroRearInstabilityScore > m.aeroUndersteerScore + 0.08f);
+
+                                            if ((needLessWingForPush || needLessWingForDrag) &&
+                                                curWing != gr86::RearWingAngle::Deg5) {
                                               const auto nextWing =
                                                   (curWing == gr86::RearWingAngle::Deg15)
                                                       ? gr86::RearWingAngle::Deg10
                                                       : gr86::RearWingAngle::Deg5;
                                               report.proposedSetup.rearWingAngle = nextWing;
+                                              const std::string wingReason =
+                                                  needLessWingForPush
+                                                      ? std::string(Tr("Subviraje aerodinamico (>125 km/h): reducir un paso el aleron trasero desplaza el balance aero hacia adelante y reduce drag.",
+                                                                       "High-speed aero understeer (>125 km/h): stepping Rear Wing down one notch shifts aero balance forward and cuts drag."))
+                                                      : (IsEnglish(GetActiveLanguage())
+                                                             ? ("High-speed drag track (top speed " + std::to_string(static_cast<int>(lapTopSpeedKmh)) +
+                                                                " km/h) with stable rear (<8% high-speed instability): stepping Rear Wing down cuts GR86 aero drag for straight-line speed.")
+                                                             : ("Circuito rapido sensible al drag (punta " + std::to_string(static_cast<int>(lapTopSpeedKmh)) +
+                                                                " km/h) con trasera estable (<8% inestabilidad rapida): bajar un paso el aleron reduce drag y gana velocidad punta en el GR86."));
                                               AppendProposalIfValid(
                                                   report,
                                                   SetupChangeProposal{
                                                       "Rear Wing Angle",
                                                       std::to_string(static_cast<int>(curWing)) + " deg",
                                                       std::to_string(static_cast<int>(nextWing)) + " deg",
-                                                      Tr("Comprimir ligeramente Front Spring Perch Offset simetricamente (+1 mm).",
-                                                         "Slightly raise Front Spring Perch Offset symmetrically (+1 mm)."),
-                                                      Tr("Subviraje aerodinamico (>125 km/h): reducir un paso el aleron trasero desplaza el balance aero hacia adelante.",
-                                                         "High-speed aero understeer (>125 km/h): stepping Rear Wing down one notch shifts aero balance forward."),
+                                                      Tr("Si notas la trasera algo suelta en curvas rapidas, compensa con +0.5 mm de Rear Toe-in antes de volver a subir ala.",
+                                                         "If the rear feels slightly light in fast corners, add +0.5 mm Rear Toe-in before adding wing back."),
+                                                      wingReason,
                                                       SetupScenarioId::AeroUndersteerHighSpeed,
                                                       true});
-                                            }
-
-                                            // Scenario 8: High-Speed Aero Rear Instability (>125 km/h)
-                                            if (m.aeroRearInstabilityScore > 0.12f &&
-                                                report.proposedSetup.rearWingAngle != gr86::RearWingAngle::Deg15) {
-                                              const auto curWing = report.proposedSetup.rearWingAngle;
+                                            } else if (needMoreWingForStability &&
+                                                       curWing != gr86::RearWingAngle::Deg15) {
                                               const auto nextWing =
                                                   (curWing == gr86::RearWingAngle::Deg5)
                                                       ? gr86::RearWingAngle::Deg10
@@ -1420,8 +1460,8 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       std::to_string(static_cast<int>(nextWing)) + " deg",
                                                       Tr("Endurecer Rear Spring Rate o reducir Rake ligeramente.",
                                                          "Stiffen Rear Spring Rate or lower Rake slightly."),
-                                                      Tr("Inestabilidad trasera de alta velocidad (>125 km/h): aumentar carga del aleron posterior fija el eje trasero.",
-                                                         "High-speed rear instability (>125 km/h): increasing Rear Wing angle stabilizes the rear axle."),
+                                                      Tr("Inestabilidad trasera sostenida de alta velocidad (>125 km/h): aumentar carga del aleron posterior fija el eje trasero.",
+                                                         "Sustained high-speed rear instability (>125 km/h): increasing Rear Wing angle stabilizes the rear axle."),
                                                       SetupScenarioId::AeroRearInstabilityHighSpeed,
                                                       true});
                                             }
@@ -1839,7 +1879,7 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         SetupScenarioId::EntryUndersteer,
                                                         false});
                                               } else if ((report.tires.anyRaceOver100C || math.maxFrontThermalRateCS > 0.35f ||
-                                                          m.aeroRearInstabilityScore > 0.12f) &&
+                                                          m.aeroRearInstabilityScore > 0.22f) &&
                                                          curFToe < -0.5f) {
                                                 const float nextFToe = std::min(0.0f, curFToe + 0.5f);
                                                 report.proposedSetup.frontToeInMm = nextFToe;
@@ -1861,7 +1901,7 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                               const bool anyOversteer = (m.entryOversteerScore > 0.10f ||
                                                                          m.midCornerLooseScore > 0.10f ||
                                                                          m.powerOversteerScore > 0.10f ||
-                                                                         m.aeroRearInstabilityScore > 0.10f);
+                                                                         m.aeroRearInstabilityScore > 0.20f);
                                               if (anyOversteer && curRToe < 3.5f) {
                                                 const float nextRToe = std::min(4.0f, curRToe + 0.5f);
                                                 report.proposedSetup.rearToeInMm = nextRToe;

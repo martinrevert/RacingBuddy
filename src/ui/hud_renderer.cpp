@@ -27,18 +27,83 @@ namespace {
     return p.x >= minPt.x && p.x <= maxPt.x && p.y >= minPt.y && p.y <= maxPt.y;
 }
 
+struct EyeButtonRect {
+    ImVec2 minPt{};
+    ImVec2 maxPt{};
+};
+
+[[nodiscard]] EyeButtonRect ComputeEyeButtonRect(ImVec2 widgetMin, ImVec2 widgetMax, const char* tag) noexcept {
+    const ImVec2 tagSz = ImGui::CalcTextSize(tag);
+    const float btnW = 24.0f;
+    const float btnH = std::max(18.0f, tagSz.y + 4.0f);
+    const float tagRight = widgetMin.x + tagSz.x + 12.0f;
+    const float rightEdge = std::max(widgetMax.x, tagRight + btnW + 4.0f);
+    return EyeButtonRect{
+        ImVec2(rightEdge - btnW, widgetMin.y - btnH),
+        ImVec2(rightEdge, widgetMin.y)
+    };
+}
+
+void DrawEyeIcon(ImDrawList* draw,
+                 EyeButtonRect rect,
+                 bool visible,
+                 bool hovered) noexcept {
+    const ImU32 bgCol = hovered
+                            ? (visible ? IM_COL32(35, 95, 130, 245) : IM_COL32(130, 50, 45, 245))
+                            : (visible ? IM_COL32(18, 28, 42, 235) : IM_COL32(48, 24, 24, 235));
+    const ImU32 iconCol = visible
+                              ? (hovered ? IM_COL32(130, 235, 255, 255) : IM_COL32(70, 215, 255, 240))
+                              : (hovered ? IM_COL32(255, 145, 120, 255) : IM_COL32(235, 105, 85, 235));
+
+    draw->AddRectFilled(rect.minPt, rect.maxPt, bgCol, 4.0f);
+    draw->AddRect(rect.minPt, rect.maxPt, iconCol, 4.0f, 0, 1.2f);
+
+    const float cx = (rect.minPt.x + rect.maxPt.x) * 0.5f;
+    const float cy = (rect.minPt.y + rect.maxPt.y) * 0.5f;
+    const float rx = 7.0f;
+    const float ry = 4.6f;
+
+    // Upper and lower eye eyelids via cubic bezier curves
+    draw->AddBezierCubic(ImVec2(cx - rx, cy),
+                         ImVec2(cx - rx * 0.45f, cy - ry * 1.35f),
+                         ImVec2(cx + rx * 0.45f, cy - ry * 1.35f),
+                         ImVec2(cx + rx, cy),
+                         iconCol, 1.5f);
+    draw->AddBezierCubic(ImVec2(cx - rx, cy),
+                         ImVec2(cx - rx * 0.45f, cy + ry * 1.35f),
+                         ImVec2(cx + rx * 0.45f, cy + ry * 1.35f),
+                         ImVec2(cx + rx, cy),
+                         iconCol, 1.5f);
+
+    if (visible) {
+        draw->AddCircleFilled(ImVec2(cx, cy), 2.3f, iconCol);
+    } else {
+        draw->AddCircle(ImVec2(cx, cy), 2.0f, iconCol, 0, 1.2f);
+        draw->AddLine(ImVec2(cx - rx + 1.0f, cy + ry + 1.0f),
+                      ImVec2(cx + rx - 1.0f, cy - ry - 1.0f),
+                      iconCol, 1.8f);
+    }
+}
+
 void DrawEditableHandle(ImDrawList* draw,
                         ImVec2 minPt,
                         ImVec2 maxPt,
                         const char* tag,
                         bool hovered,
-                        bool dragging) noexcept {
-    const ImU32 fillCol = dragging
-                              ? IM_COL32(35, 165, 255, 55)
-                              : (hovered ? IM_COL32(35, 165, 255, 32) : IM_COL32(20, 28, 40, 25));
-    const ImU32 borderCol = dragging
-                                ? IM_COL32(255, 215, 60, 255)
-                                : (hovered ? IM_COL32(70, 215, 255, 255) : IM_COL32(70, 180, 235, 190));
+                        bool dragging,
+                        bool visible,
+                        EyeButtonRect eyeRect,
+                        bool eyeHovered) noexcept {
+    const ImU32 fillCol = !visible
+                              ? IM_COL32(25, 18, 22, 115)
+                              : (dragging
+                                     ? IM_COL32(35, 165, 255, 55)
+                                     : (hovered ? IM_COL32(35, 165, 255, 32) : IM_COL32(20, 28, 40, 25)));
+    const ImU32 borderCol = !visible
+                                ? (hovered ? IM_COL32(255, 145, 120, 230) : IM_COL32(215, 95, 80, 175))
+                                : (dragging
+                                       ? IM_COL32(255, 215, 60, 255)
+                                       : (hovered ? IM_COL32(70, 215, 255, 255) : IM_COL32(70, 180, 235, 190)));
 
     draw->AddRectFilled(minPt, maxPt, fillCol, 6.0f);
     draw->AddRect(minPt, maxPt, borderCol, 6.0f, 0, dragging ? 2.5f : 1.5f);
@@ -52,6 +117,8 @@ void DrawEditableHandle(ImDrawList* draw,
                         ImVec2(minPt.x + tagSz.x + 12.0f, minPt.y),
                         IM_COL32(16, 22, 32, 235), 4.0f);
     draw->AddText(ImVec2(minPt.x + 6.0f, minPt.y - tagSz.y - 2.0f), borderCol, tag);
+
+    DrawEyeIcon(draw, eyeRect, visible, eyeHovered);
 }
 
 } // namespace
@@ -81,7 +148,7 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
     const ImVec2 deltaMin(deltaCenterX - barHalfW - 8.0f, deltaTopY - 4.0f);
     const ImVec2 deltaMax(deltaCenterX + barHalfW + 8.0f, deltaTopY + deltaH + 4.0f);
 
-    {
+    if (layout.showDeltaBar || editMode) {
         const float delta = snapshot.deltaToGhostSec;
         const bool gaining = (delta <= 0.0f);
         const ImU32 deltaCol = gaining ? IM_COL32(25, 230, 95, 245) : IM_COL32(235, 50, 50, 245);
@@ -116,7 +183,7 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
     const ImVec2 pedalMin(brakeX - 10.0f, pedalTopY - 6.0f);
     const ImVec2 pedalMax(throtX + barW + 10.0f, pedalTopY + barH + 24.0f);
 
-    {
+    if (layout.showPedals || editMode) {
         draw->AddRectFilled(ImVec2(brakeX, pedalTopY), ImVec2(brakeX + barW, pedalTopY + barH),
                             IM_COL32(18, 20, 26, 185), 3.0f);
 
@@ -174,7 +241,7 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
     }
 
     const bool showLiveToast = (lastEvent_ != CoachingEventCode::None && nowSeconds < eventShownUntilSec_);
-    if (showLiveToast || editMode) {
+    if ((layout.showCoachingToast && showLiveToast) || editMode) {
         float alpha = 1.0f;
         if (!editMode && showLiveToast) {
             const float progress = static_cast<float>((nowSeconds - eventFadeStartSec_) / 1.2);
@@ -209,7 +276,7 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
     const ImVec2 pttMin(pttCenterX - 58.0f, pttCenterY - 18.0f);
     const ImVec2 pttMax(pttCenterX + 24.0f, pttCenterY + 18.0f);
 
-    if (pttActive || editMode) {
+    if ((layout.showPttIndicator && pttActive) || editMode) {
         draw->AddRectFilled(ImVec2(pttCenterX - 52.0f, pttCenterY - 15.0f),
                             ImVec2(pttCenterX + 20.0f, pttCenterY + 15.0f),
                             IM_COL32(20, 20, 26, 200), 8.0f);
@@ -218,20 +285,65 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
         draw->AddText(ImVec2(pttCenterX - 42.0f, pttCenterY - 8.0f), IM_COL32(255, 255, 255, 255), "PTT");
     }
 
-    // 5. Interactive HUD Edit Mode (Handles + Dragging + Floating Toolbar)
+    // 5. Interactive HUD Edit Mode (Handles + Eye Visibility Toggles + Dragging + Floating Toolbar)
     if (editMode) {
+        const char* deltaTag = layout.showDeltaBar
+                                   ? Tr(lang, ":: BARRA DELTA", ":: DELTA BAR")
+                                   : Tr(lang, ":: BARRA DELTA [OCULTO]", ":: DELTA BAR [HIDDEN]");
+        const char* pedalTag = layout.showPedals
+                                   ? Tr(lang, ":: PEDALES & ABS", ":: PEDALS & ABS")
+                                   : Tr(lang, ":: PEDALES & ABS [OCULTO]", ":: PEDALS & ABS [HIDDEN]");
+        const char* toastTag = layout.showCoachingToast
+                                   ? Tr(lang, ":: TARJETA COACHING", ":: COACHING TOAST")
+                                   : Tr(lang, ":: TARJETA COACHING [OCULTO]", ":: COACHING TOAST [HIDDEN]");
+        const char* pttTag = layout.showPttIndicator
+                                 ? ":: PTT"
+                                 : Tr(lang, ":: PTT [OCULTO]", ":: PTT [HIDDEN]");
+
+        const EyeButtonRect eyeDelta = ComputeEyeButtonRect(deltaMin, deltaMax, deltaTag);
+        const EyeButtonRect eyePedal = ComputeEyeButtonRect(pedalMin, pedalMax, pedalTag);
+        const EyeButtonRect eyeToast = ComputeEyeButtonRect(toastMin, toastMax, toastTag);
+        const EyeButtonRect eyePtt = ComputeEyeButtonRect(pttMin, pttMax, pttTag);
+
         const ImVec2 mouse = io.MousePos;
         const bool mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool mouseClicked = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 
-        const bool hovDelta = PointInRect(mouse, deltaMin, deltaMax);
-        const bool hovPedal = PointInRect(mouse, pedalMin, pedalMax);
-        const bool hovToast = PointInRect(mouse, toastMin, toastMax);
-        const bool hovPtt = PointInRect(mouse, pttMin, pttMax);
+        const bool hovEyeDelta = PointInRect(mouse, eyeDelta.minPt, eyeDelta.maxPt);
+        const bool hovEyePedal = PointInRect(mouse, eyePedal.minPt, eyePedal.maxPt);
+        const bool hovEyeToast = PointInRect(mouse, eyeToast.minPt, eyeToast.maxPt);
+        const bool hovEyePtt = PointInRect(mouse, eyePtt.minPt, eyePtt.maxPt);
+        const bool anyEyeHovered = hovEyeDelta || hovEyePedal || hovEyeToast || hovEyePtt;
+
+        bool eyeClicked = false;
+        if (mouseClicked && !ImGui::GetIO().WantCaptureMouse) {
+            if (hovEyePtt) {
+                layout.showPttIndicator = !layout.showPttIndicator;
+                actions.layoutChanged = true;
+                eyeClicked = true;
+            } else if (hovEyeToast) {
+                layout.showCoachingToast = !layout.showCoachingToast;
+                actions.layoutChanged = true;
+                eyeClicked = true;
+            } else if (hovEyePedal) {
+                layout.showPedals = !layout.showPedals;
+                actions.layoutChanged = true;
+                eyeClicked = true;
+            } else if (hovEyeDelta) {
+                layout.showDeltaBar = !layout.showDeltaBar;
+                actions.layoutChanged = true;
+                eyeClicked = true;
+            }
+        }
+
+        const bool hovDelta = !anyEyeHovered && PointInRect(mouse, deltaMin, deltaMax);
+        const bool hovPedal = !anyEyeHovered && PointInRect(mouse, pedalMin, pedalMax);
+        const bool hovToast = !anyEyeHovered && PointInRect(mouse, toastMin, toastMax);
+        const bool hovPtt = !anyEyeHovered && PointInRect(mouse, pttMin, pttMax);
 
         if (!mouseDown) {
             activeDrag_ = DragWidget::None;
-        } else if (activeDrag_ == DragWidget::None && mouseClicked && !ImGui::GetIO().WantCaptureMouse) {
+        } else if (!eyeClicked && activeDrag_ == DragWidget::None && mouseClicked && !ImGui::GetIO().WantCaptureMouse) {
             if (hovPtt) activeDrag_ = DragWidget::PttIndicator;
             else if (hovToast) activeDrag_ = DragWidget::CoachingToast;
             else if (hovPedal) activeDrag_ = DragWidget::Pedals;
@@ -259,18 +371,30 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
             }
         }
 
-        if (hovDelta || hovPedal || hovToast || hovPtt || activeDrag_ != DragWidget::None) {
+        if (anyEyeHovered) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+            const bool isVis = (hovEyeDelta && layout.showDeltaBar) ||
+                               (hovEyePedal && layout.showPedals) ||
+                               (hovEyeToast && layout.showCoachingToast) ||
+                               (hovEyePtt && layout.showPttIndicator);
+            ImGui::SetTooltip("%s", isVis ? Tr(lang, "Ocultar elemento en el HUD", "Hide HUD widget")
+                                          : Tr(lang, "Mostrar elemento en el HUD", "Show HUD widget"));
+        } else if (hovDelta || hovPedal || hovToast || hovPtt || activeDrag_ != DragWidget::None) {
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
 
-        DrawEditableHandle(draw, deltaMin, deltaMax, Tr(lang, ":: BARRA DELTA (Arrastrar)", ":: DELTA BAR (Drag)"),
-                           hovDelta, activeDrag_ == DragWidget::DeltaBar);
-        DrawEditableHandle(draw, pedalMin, pedalMax, Tr(lang, ":: PEDALES & ABS (Arrastrar)", ":: PEDALS & ABS (Drag)"),
-                           hovPedal, activeDrag_ == DragWidget::Pedals);
-        DrawEditableHandle(draw, toastMin, toastMax, Tr(lang, ":: TARJETA COACHING (Arrastrar)", ":: COACHING TOAST (Drag)"),
-                           hovToast, activeDrag_ == DragWidget::CoachingToast);
-        DrawEditableHandle(draw, pttMin, pttMax, ":: PTT",
-                           hovPtt, activeDrag_ == DragWidget::PttIndicator);
+        DrawEditableHandle(draw, deltaMin, deltaMax, deltaTag,
+                           hovDelta, activeDrag_ == DragWidget::DeltaBar,
+                           layout.showDeltaBar, eyeDelta, hovEyeDelta);
+        DrawEditableHandle(draw, pedalMin, pedalMax, pedalTag,
+                           hovPedal, activeDrag_ == DragWidget::Pedals,
+                           layout.showPedals, eyePedal, hovEyePedal);
+        DrawEditableHandle(draw, toastMin, toastMax, toastTag,
+                           hovToast, activeDrag_ == DragWidget::CoachingToast,
+                           layout.showCoachingToast, eyeToast, hovEyeToast);
+        DrawEditableHandle(draw, pttMin, pttMax, pttTag,
+                           hovPtt, activeDrag_ == DragWidget::PttIndicator,
+                           layout.showPttIndicator, eyePtt, hovEyePtt);
 
         const bool hasEditKey = (toggleEditLabel != nullptr && toggleEditLabel[0] != '\0');
 
@@ -288,8 +412,8 @@ HudRenderActions HudRenderer::Render(const TelemetrySnapshot& snapshot,
         }
         ImGui::SameLine();
         ImGui::TextDisabled("%s", Tr(lang,
-                                     "| Arrastra cualquier recuadro para posicionarlo",
-                                     "| Drag any box to reposition"));
+                                     "| Arrastra para mover | Click en el ojo para ocultar/mostrar",
+                                     "| Drag to move | Click eye icon to hide/show"));
         ImGui::SameLine();
         if (ImGui::Button(Tr(lang, "Restaurar Posiciones", "Reset Positions"))) {
             layout.ResetDefaults();

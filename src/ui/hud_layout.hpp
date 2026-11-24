@@ -11,12 +11,17 @@ struct NormalizedPoint {
     float y = 0.5f;
 };
 
-// Persistent normalized positions (0.0..1.0) for all In-Car HUD overlay widgets.
+// Persistent normalized positions (0.0..1.0) and visibility for all In-Car HUD overlay widgets.
 struct HudLayoutConfig {
     NormalizedPoint deltaBar{0.50f, 0.035f};
     NormalizedPoint pedals{0.50f, 0.085f};
     NormalizedPoint coachingToast{0.50f, 0.240f};
     NormalizedPoint pttIndicator{0.93f, 0.045f};
+
+    bool showDeltaBar = true;
+    bool showPedals = true;
+    bool showCoachingToast = true;
+    bool showPttIndicator = true;
 
     static void ClampPoint(NormalizedPoint& pt) noexcept;
     void ClampAll() noexcept;

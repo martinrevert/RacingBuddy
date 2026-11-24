@@ -149,6 +149,44 @@ int RunSelfCheck(bool versionOnly) {
     return (check.yamlOk && check.simdjsonOk && check.sqliteVersion && check.zlibVersion) ? 0 : 1;
 }
 
+class SingleInstanceGuard {
+public:
+    explicit SingleInstanceGuard(const wchar_t* mutexName) noexcept {
+        handle_ = CreateMutexW(nullptr, TRUE, mutexName);
+        alreadyRunning_ = (handle_ != nullptr && GetLastError() == ERROR_ALREADY_EXISTS);
+    }
+
+    ~SingleInstanceGuard() {
+        if (handle_) {
+            if (!alreadyRunning_) {
+                ReleaseMutex(handle_);
+            }
+            CloseHandle(handle_);
+            handle_ = nullptr;
+        }
+    }
+
+    SingleInstanceGuard(const SingleInstanceGuard&) = delete;
+    SingleInstanceGuard& operator=(const SingleInstanceGuard&) = delete;
+
+    [[nodiscard]] bool IsAlreadyRunning() const noexcept { return alreadyRunning_; }
+
+private:
+    HANDLE handle_ = nullptr;
+    bool alreadyRunning_ = false;
+};
+
+void FocusExistingRacingBuddyWindow() noexcept {
+    HWND existing = FindWindowW(L"RacingBuddyWindowClass", nullptr);
+    if (!existing) return;
+    if (IsIconic(existing)) {
+        ShowWindow(existing, SW_RESTORE);
+    } else if (!IsWindowVisible(existing)) {
+        ShowWindow(existing, SW_SHOW);
+    }
+    SetForegroundWindow(existing);
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -179,6 +217,12 @@ int main(int argc, char* argv[]) {
     }
     if (versionOnly || selfCheck) {
         return RunSelfCheck(versionOnly);
+    }
+
+    SingleInstanceGuard singleInstance(L"Local\\RacingBuddy_SingleInstance_Mutex_v1");
+    if (singleInstance.IsAlreadyRunning()) {
+        FocusExistingRacingBuddyWindow();
+        return 0;
     }
 
     const auto userDir = GetUserDataDirectory();

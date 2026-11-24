@@ -580,7 +580,7 @@ void UIController::Render(const TelemetrySnapshot &snapshot, bool pttActive) {
     const HudRenderActions actions =
         hudRenderer_.Render(snapshot, pttActive, ImGui::GetTime(), hudLayout_,
                             hudEditMode_, editLbl.c_str());
-    if (actions.requestResetDefaults) {
+    if (actions.layoutChanged || actions.requestResetDefaults) {
       SaveHudLayout();
     }
     if (actions.requestExitEditMode) {

@@ -29,6 +29,22 @@ namespace {
     return fallback;
 }
 
+[[nodiscard]] bool ReadWidgetVisible(simdjson::ondemand::object root,
+                                     std::string_view widgetKey,
+                                     bool fallback) {
+    auto wField = root.find_field_unordered(widgetKey);
+    if (wField.error()) return fallback;
+    simdjson::ondemand::object wObj;
+    if (wField.get_object().get(wObj) != simdjson::SUCCESS) return fallback;
+    auto vField = wObj.find_field_unordered("visible");
+    if (vField.error()) return fallback;
+    bool val = fallback;
+    if (vField.get_bool().get(val) == simdjson::SUCCESS) {
+        return val;
+    }
+    return fallback;
+}
+
 } // namespace
 
 void HudLayoutConfig::ClampPoint(NormalizedPoint& pt) noexcept {
@@ -72,12 +88,16 @@ Result<HudLayoutConfig> LoadHudLayoutFile(const std::filesystem::path& filePath)
         HudLayoutConfig cfg{};
         cfg.deltaBar.x = ReadPointCoord(root, "delta_bar", "x", cfg.deltaBar.x);
         cfg.deltaBar.y = ReadPointCoord(root, "delta_bar", "y", cfg.deltaBar.y);
+        cfg.showDeltaBar = ReadWidgetVisible(root, "delta_bar", cfg.showDeltaBar);
         cfg.pedals.x = ReadPointCoord(root, "pedals", "x", cfg.pedals.x);
         cfg.pedals.y = ReadPointCoord(root, "pedals", "y", cfg.pedals.y);
+        cfg.showPedals = ReadWidgetVisible(root, "pedals", cfg.showPedals);
         cfg.coachingToast.x = ReadPointCoord(root, "coaching_toast", "x", cfg.coachingToast.x);
         cfg.coachingToast.y = ReadPointCoord(root, "coaching_toast", "y", cfg.coachingToast.y);
+        cfg.showCoachingToast = ReadWidgetVisible(root, "coaching_toast", cfg.showCoachingToast);
         cfg.pttIndicator.x = ReadPointCoord(root, "ptt_indicator", "x", cfg.pttIndicator.x);
         cfg.pttIndicator.y = ReadPointCoord(root, "ptt_indicator", "y", cfg.pttIndicator.y);
+        cfg.showPttIndicator = ReadWidgetVisible(root, "ptt_indicator", cfg.showPttIndicator);
         cfg.ClampAll();
         return cfg;
     } catch (...) {
@@ -95,21 +115,21 @@ Result<void> SaveHudLayoutFile(const std::filesystem::path& filePath,
     HudLayoutConfig clamped = config;
     clamped.ClampAll();
 
-    char buf[512];
+    char buf[768];
     std::snprintf(
         buf,
         sizeof(buf),
         "{\n"
-        "  \"version\": 1,\n"
-        "  \"delta_bar\": { \"x\": %.6f, \"y\": %.6f },\n"
-        "  \"pedals\": { \"x\": %.6f, \"y\": %.6f },\n"
-        "  \"coaching_toast\": { \"x\": %.6f, \"y\": %.6f },\n"
-        "  \"ptt_indicator\": { \"x\": %.6f, \"y\": %.6f }\n"
+        "  \"version\": 2,\n"
+        "  \"delta_bar\": { \"x\": %.6f, \"y\": %.6f, \"visible\": %s },\n"
+        "  \"pedals\": { \"x\": %.6f, \"y\": %.6f, \"visible\": %s },\n"
+        "  \"coaching_toast\": { \"x\": %.6f, \"y\": %.6f, \"visible\": %s },\n"
+        "  \"ptt_indicator\": { \"x\": %.6f, \"y\": %.6f, \"visible\": %s }\n"
         "}\n",
-        clamped.deltaBar.x, clamped.deltaBar.y,
-        clamped.pedals.x, clamped.pedals.y,
-        clamped.coachingToast.x, clamped.coachingToast.y,
-        clamped.pttIndicator.x, clamped.pttIndicator.y);
+        clamped.deltaBar.x, clamped.deltaBar.y, clamped.showDeltaBar ? "true" : "false",
+        clamped.pedals.x, clamped.pedals.y, clamped.showPedals ? "true" : "false",
+        clamped.coachingToast.x, clamped.coachingToast.y, clamped.showCoachingToast ? "true" : "false",
+        clamped.pttIndicator.x, clamped.pttIndicator.y, clamped.showPttIndicator ? "true" : "false");
 
     std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {

@@ -291,6 +291,26 @@ TEST_CASE("Deterministic GR86 setup matrix handles all 9 dynamic scenarios",
     REQUIRE(rep.proposedSetup.rearWingAngle == rb::gr86::RearWingAngle::Deg10);
   }
 
+  // 8b. Fast drag-sensitive track (e.g. Watkins Glen, >=195 km/h) with normal planted high-speed
+  //     cornering / mild yaw lead must NOT push wing to 15 deg; instead recommends stepping 10 -> 5 deg
+  {
+    rb::gr86::GarageSetup setup{};
+    setup.rearWingAngle = rb::gr86::RearWingAngle::Deg10;
+    // Planted fast cornering (yawRatio ~1.18, mild banking Ackermann offset) + 202 km/h straight
+    auto lap = MakeSyntheticHandlingLap(1, 118.0f, 165.0f, 100.0f, 0.0f,
+                                        26.0f, 0.24f, 0.95f, 0.05f, 0.0f);
+    for (std::size_t i = 0; i < 60 && i < lap.speedKmh.size(); ++i) {
+      lap.speedKmh[i] = 202.0f;
+      lap.latAccelG[i] = 0.05f;
+      lap.steerAngleDeg[i] = 0.5f;
+      lap.yawRateRadS[i] = 0.01f;
+    }
+    const auto rep =
+        rb::DiagnoseGr86Setup(MakeStintRecordingFromTemplate(lap, setup));
+    REQUIRE(rep.balance.aeroRearInstabilityPct < 8.0f);
+    REQUIRE(rep.proposedSetup.rearWingAngle == rb::gr86::RearWingAngle::Deg5);
+  }
+
   // 9. Endurance Long Stint Thermal Overpressure + Fuel Nose Weight Drift
   {
     rb::test_fixtures::TestTelemetryFixtureSource src(

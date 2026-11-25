@@ -476,8 +476,53 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
   out.meanCorneringThermalRateCS =
       SafeDivide(thermalRateSum, static_cast<float>(thermalRateCount), 0.0f);
 
-  // Apply linear drift correction for closed-loop circuit visualization
-  if (n > 2) {
+  // Apply linear drift correction for closed-loop circuit visualization (or use exact GPS Lat/Lon when available)
+  if (lap.hasGpsData && lap.gpsLatDeg.size() == n && lap.gpsLonDeg.size() == n) {
+    const double lat0 = lap.gpsLatDeg[0];
+    const double lon0 = lap.gpsLonDeg[0];
+    const double cosLat0 = std::cos(lat0 * 0.017453292519943295);
+    constexpr double kMetersPerDegLat = 111320.0;
+    bool validGpsSpan = false;
+    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    std::vector<float> gx(n, 0.0f);
+    std::vector<float> gy(n, 0.0f);
+    for (std::size_t i = 0; i < n; ++i) {
+      const double xM = (lap.gpsLonDeg[i] - lon0) * kMetersPerDegLat * cosLat0;
+      const double yM = (lap.gpsLatDeg[i] - lat0) * kMetersPerDegLat;
+      if (std::isfinite(xM) && std::isfinite(yM)) {
+        gx[i] = static_cast<float>(xM);
+        gy[i] = static_cast<float>(yM);
+        minX = std::min(minX, xM);
+        maxX = std::max(maxX, xM);
+        minY = std::min(minY, yM);
+        maxY = std::max(maxY, yM);
+      }
+    }
+    validGpsSpan = ((maxX - minX) > 40.0 || (maxY - minY) > 40.0);
+    if (validGpsSpan) {
+      out.trackMapX = std::move(gx);
+      out.trackMapY = std::move(gy);
+      out.hasGpsTrackMap = true;
+    }
+    if (lap.gpsAltMeters.size() == n) {
+      float minA = 1e6f, maxA = -1e6f, gain = 0.0f;
+      for (std::size_t i = 0; i < n; ++i) {
+        const float a = FiniteOr(lap.gpsAltMeters[i], 0.0f);
+        minA = std::min(minA, a);
+        maxA = std::max(maxA, a);
+        if (i > 0) {
+          const float da = a - FiniteOr(lap.gpsAltMeters[i - 1], a);
+          if (da > 0.02f && da < 5.0f) gain += da;
+        }
+      }
+      if (maxA >= minA) {
+        out.minAltitudeMeters = minA;
+        out.maxAltitudeMeters = maxA;
+        out.elevationGainMeters = gain;
+      }
+    }
+  }
+  if (!out.hasGpsTrackMap && n > 2) {
     const float endX = out.trackMapX.back();
     const float endY = out.trackMapY.back();
     const float denom = static_cast<float>(n - 1);
@@ -496,6 +541,174 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
   ComputeCornerHistogram(lap.frShockVelMmS, out.damperHistograms[1]);
   ComputeCornerHistogram(lap.rlShockVelMmS, out.damperHistograms[2]);
   ComputeCornerHistogram(lap.rrShockVelMmS, out.damperHistograms[3]);
+
+  // Extended cross-system math channels: TC Cut, Shift Coach, FFB Clipping, VertG/Curb Bumpstop, Roll/Pitch Rate, Wind, Traffic
+  out.tcCutPct.assign(n, 0.0f);
+  if (lap.hasThrottleRawData && lap.throttleRawPct.size() == n && lap.throttlePct.size() == n) {
+    out.hasTcCutMetrics = true;
+    std::size_t throttleActiveCnt = 0;
+    std::size_t tcCutCnt = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const float rawT = FiniteOr(lap.throttleRawPct[i], 0.0f);
+      const float effT = FiniteOr(lap.throttlePct[i], 0.0f);
+      const float cut = (rawT > 15.0f && rawT > effT + 1.5f) ? std::clamp(rawT - effT, 0.0f, 100.0f) : 0.0f;
+      out.tcCutPct[i] = cut;
+      if (rawT > 20.0f) {
+        ++throttleActiveCnt;
+        if (cut > 3.0f) ++tcCutCnt;
+      }
+      if (cut > out.maxTcCutPct) out.maxTcCutPct = cut;
+    }
+    out.tcCutActivePctOfThrottle =
+        SafeDivide(static_cast<float>(tcCutCnt) * 100.0f, static_cast<float>(throttleActiveCnt), 0.0f);
+  }
+
+  if (lap.gear.size() == n && lap.rpm.size() == n) {
+    const bool hasShiftInd = (lap.hasShiftIndicatorData && lap.shiftIndicatorPct.size() == n);
+    double upshiftIndSum = 0.0;
+    int upshiftCnt = 0;
+    float limiterSec = 0.0f;
+    for (std::size_t i = 1; i < n; ++i) {
+      const float dt = (i < lap.sampleTimeSec.size())
+                           ? std::clamp(lap.sampleTimeSec[i] - lap.sampleTimeSec[i - 1], 0.005f, 0.1f)
+                           : (1.0f / 60.0f);
+      const float curRpm = FiniteOr(lap.rpm[i], 0.0f);
+      const float curInd = hasShiftInd ? FiniteOr(lap.shiftIndicatorPct[i], 0.0f)
+                                       : std::clamp((curRpm - 5500.0f) / 1900.0f * 100.0f, 0.0f, 100.0f);
+      const float thr = (i < lap.throttlePct.size()) ? FiniteOr(lap.throttlePct[i], 0.0f) : 0.0f;
+      // Count genuine rev-limiter bounce from actual GR86 RPM (>= 7420 RPM), NOT ShiftIndicatorPct=100%
+      // (iRacing sets ShiftIndicatorPct=1.0 when the normal shift light turns on ~7050 RPM).
+      if (thr > 50.0f && curRpm >= 7420.0f) {
+        limiterSec += dt;
+      }
+      const int prevG = static_cast<int>(std::lround(lap.gear[i - 1]));
+      const int curG = static_cast<int>(std::lround(lap.gear[i]));
+      if (prevG >= 1 && curG == prevG + 1 && thr > 35.0f) {
+        // Look back up to 4 ticks for peak shift indicator / RPM right before the upshift cut
+        float peakInd = curInd;
+        float peakRpm = curRpm;
+        for (std::size_t k = 1; k <= 4 && i >= k; ++k) {
+          const float rK = FiniteOr(lap.rpm[i - k], 0.0f);
+          const float indK = hasShiftInd ? FiniteOr(lap.shiftIndicatorPct[i - k], 0.0f)
+                                         : std::clamp((rK - 5500.0f) / 1900.0f * 100.0f, 0.0f, 100.0f);
+          peakInd = std::max(peakInd, indK);
+          peakRpm = std::max(peakRpm, rK);
+        }
+        upshiftIndSum += static_cast<double>(peakInd);
+        ++upshiftCnt;
+        uint8_t quality = 0;
+        if (peakInd < 85.0f && peakRpm < 7000.0f) {
+          ++out.earlyShiftCount;
+          quality = 1;
+        } else if (peakRpm >= 7420.0f) {
+          ++out.lateRevLimiterCount;
+          quality = 2;
+        }
+        if (i < lap.lapDistMeters.size()) {
+          out.shiftEventDistMeters.push_back(lap.lapDistMeters[i]);
+          out.shiftEventQuality.push_back(quality);
+        }
+      }
+    }
+    if (upshiftCnt > 0 || limiterSec > 0.0f) {
+      out.hasShiftMetrics = true;
+      out.revLimiterTimeSec = limiterSec;
+      out.meanShiftIndicatorAtUpshiftPct =
+          (upshiftCnt > 0) ? static_cast<float>(upshiftIndSum / static_cast<double>(upshiftCnt)) : 0.0f;
+    }
+  }
+
+  if (lap.hasFfbPctTorqueData && lap.steeringWheelPctTorque.size() == n) {
+    out.hasFfbClippingMetrics = true;
+    std::size_t cornerFfbCnt = 0;
+    std::size_t clipCnt = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const float pct = std::fabs(FiniteOr(lap.steeringWheelPctTorque[i], 0.0f));
+      if (pct > out.peakFfbPctTorque) out.peakFfbPctTorque = pct;
+      const float absLat = (i < lap.latAccelG.size()) ? std::fabs(FiniteOr(lap.latAccelG[i], 0.0f)) : 0.0f;
+      if (absLat > 0.55f) {
+        ++cornerFfbCnt;
+        if (pct >= 0.98f) ++clipCnt;
+      }
+    }
+    out.ffbClippingPct = SafeDivide(static_cast<float>(clipCnt) * 100.0f, static_cast<float>(cornerFfbCnt), 0.0f);
+  }
+
+  if (lap.hasVertRollPitchRateData && lap.vertAccelG.size() == n) {
+    out.hasVertRollPitchMetrics = true;
+    std::size_t bumpHits = 0;
+    std::size_t bumpOnCurbOrVert = 0;
+    double entryPitchSum = 0.0;
+    std::size_t entryPitchCnt = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const float vg = std::fabs(FiniteOr(lap.vertAccelG[i], 1.0f));
+      if (vg > out.peakVertAccelG) out.peakVertAccelG = vg;
+      if (i < lap.rollRateDegS.size()) {
+        out.peakRollRateDegS = std::max(out.peakRollRateDegS, std::fabs(FiniteOr(lap.rollRateDegS[i], 0.0f)));
+      }
+      if (i < lap.pitchRateDegS.size()) {
+        const float pr = std::fabs(FiniteOr(lap.pitchRateDegS[i], 0.0f));
+        out.peakPitchRateDegS = std::max(out.peakPitchRateDegS, pr);
+        const float brk = (i < lap.brakePct.size()) ? lap.brakePct[i] : 0.0f;
+        if (brk > 25.0f) {
+          entryPitchSum += static_cast<double>(pr);
+          ++entryPitchCnt;
+        }
+      }
+      const bool hitBump = (out.frontLeftBumpstopDeflMm[i] > 0.5f || out.frontRightBumpstopDeflMm[i] > 0.5f);
+      if (hitBump) {
+        ++bumpHits;
+        // High vertical G spike (>1.55G) or non-asphalt/rumble-strip surface material
+        const bool onCurb = (i < lap.trackSurfaceMaterial.size() && lap.trackSurfaceMaterial[i] >= 4);
+        if (vg > 1.55f || onCurb) {
+          ++bumpOnCurbOrVert;
+        }
+      }
+    }
+    out.bumpstopOnBumpOrCurbPct =
+        SafeDivide(static_cast<float>(bumpOnCurbOrVert) * 100.0f, static_cast<float>(bumpHits), 0.0f);
+    out.meanEntryPitchRateDegS =
+        SafeDivide(static_cast<float>(entryPitchSum), static_cast<float>(entryPitchCnt), 0.0f);
+  }
+
+  if (lap.windVelMs.size() == n && lap.windDirRad.size() == n && lap.yawRad.size() == n) {
+    double headSum = 0.0;
+    std::size_t wCnt = 0;
+    float maxCross = 0.0f;
+    for (std::size_t i = 0; i < n; ++i) {
+      const float wKmh = FiniteOr(lap.windVelMs[i], 0.0f) * 3.6f;
+      if (wKmh > 0.5f) {
+        const float relAng = lap.windDirRad[i] - lap.yawRad[i];
+        headSum += static_cast<double>(wKmh * std::cos(relAng));
+        maxCross = std::max(maxCross, std::fabs(wKmh * std::sin(relAng)));
+        ++wCnt;
+      }
+    }
+    if (wCnt > 0) {
+      out.hasWindVectorMetrics = true;
+      out.meanHeadwindKmh = static_cast<float>(headSum / static_cast<double>(wCnt));
+      out.maxCrosswindKmh = maxCross;
+    }
+  }
+
+  if (lap.nearestCarAheadMeters.size() == n) {
+    std::size_t draftCnt = 0;
+    std::size_t trafficCornerCnt = 0;
+    std::size_t cornerCnt = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const float gapM = lap.nearestCarAheadMeters[i];
+      const float spd = (i < lap.speedKmh.size()) ? lap.speedKmh[i] : 0.0f;
+      const float absLat = (i < lap.latAccelG.size()) ? std::fabs(lap.latAccelG[i]) : 0.0f;
+      if (spd > 140.0f && gapM > 1.0f && gapM < 40.0f) ++draftCnt;
+      if (absLat > 0.55f) {
+        ++cornerCnt;
+        if (gapM > 1.0f && gapM < 25.0f) ++trafficCornerCnt;
+      }
+    }
+    out.draftPctOfLap = SafeDivide(static_cast<float>(draftCnt) * 100.0f, static_cast<float>(n), 0.0f);
+    out.trafficCornerPctOfLap =
+        SafeDivide(static_cast<float>(trafficCornerCnt) * 100.0f, static_cast<float>(cornerCnt), 0.0f);
+  }
 
   return out;
 }

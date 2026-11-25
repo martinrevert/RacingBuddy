@@ -181,22 +181,35 @@ struct TelemetrySample {
   float lapBestLapTimeSec = 0.0f;
 
   float speedMs = 0.0f;
-  float throttle = 0.0f; // 0..1
-  float brake = 0.0f;    // 0..1
+  float throttle = 0.0f;    // 0..1
+  float throttleRaw = 0.0f; // 0..1 pre-TC raw driver pedal
+  float brake = 0.0f;       // 0..1
+  float brakeRaw = 0.0f;    // 0..1 pre-ABS raw driver pedal
+  float clutch = 0.0f;      // 0..1
   float steeringWheelAngleRad = 0.0f;
+  float yawRad = 0.0f;
   float yawRateRadS = 0.0f;
   float latAccelMs2 = 0.0f;
   float longAccelMs2 = 0.0f;
+  float vertAccelMs2 = 0.0f;
   float rollRad = 0.0f;
+  float rollRateRadS = 0.0f;
   float pitchRad = 0.0f;
+  float pitchRateRadS = 0.0f;
+  double gpsLatDeg = 0.0;
+  double gpsLonDeg = 0.0;
+  float gpsAltMeters = 0.0f;
   float velocityX = 0.0f;
   float velocityY = 0.0f;
   float velocityZ = 0.0f;
   float rpm = 0.0f;
+  float shiftIndicatorPct = 0.0f; // 0..1 optimal shift point indicator
   int8_t gear = 0;
 
   float trackTempC = 0.0f;
   float airTempC = 0.0f;
+  float airDensityKgM3 = 0.0f;
+  float airPressureHg = 0.0f;
   float relativeHumidityPct = 0.0f; // 0..100%
   float precipitationPct = 0.0f;    // 0..100%
   float windVelMs = 0.0f;           // m/s
@@ -206,6 +219,20 @@ struct TelemetrySample {
   bool hasWeatherChannels = false;
   float fuelLevelLiters = 0.0f;
   float fuelUsePerHourL = 0.0f;
+
+  // Engine health, race strategy, flags, damage & traffic proximity
+  float waterTempC = 0.0f;
+  float oilTempC = 0.0f;
+  float oilPressBar = 0.0f;
+  uint32_t engineWarnings = 0;
+  uint32_t sessionFlags = 0;
+  float pitRepairLeftSec = 0.0f;
+  float pitOptRepairLeftSec = 0.0f;
+  int32_t sessionLapsRemain = -1;
+  float sessionTimeRemainSec = 0.0f;
+  float nearestCarAheadMeters = 999.0f;
+  int8_t playerTrackSurface = 3;         // 3 = OnTrack
+  int8_t playerTrackSurfaceMaterial = 0; // Material enum (curb/grass/gravel/asphalt)
 
   // 4 corners: FL, FR, RL, RR
   std::array<float, 4> shockDeflM{};
@@ -220,7 +247,9 @@ struct TelemetrySample {
   float splitterRideHeightM = 0.0f;    // CFSRrideHeight (m)
   float brakeAbsCutPct = 0.0f;         // BrakeABScutPct normalized 0..100%
   std::array<float, 4> brakeLinePressBar{}; // LF..RRbrakeLinePress (bar)
-  float steeringWheelTorqueNm = 0.0f;  // SteeringWheelTorque (N*m)
+  float steeringWheelTorqueNm = 0.0f;       // SteeringWheelTorque (N*m)
+  float steeringWheelPctTorque = 0.0f;      // 0..1+ FFB saturation ratio
+  float steeringWheelPeakForceNm = 0.0f;
   int8_t liveAbsDial = -1;             // dcABS live cockpit dial
   int8_t liveTcDial = -1;              // dcTractionControl live cockpit dial
   bool hasWheelSpeedChannels = false;
@@ -228,6 +257,13 @@ struct TelemetrySample {
   bool hasRideHeightChannels = false;
   bool hasBrakeAbsCutChannel = false;
   bool hasSteeringTorqueChannel = false;
+  bool hasThrottleRawChannel = false;
+  bool hasShiftIndicatorChannel = false;
+  bool hasFfbPctTorqueChannel = false;
+  bool hasGpsChannels = false;
+  bool hasVertRollPitchRateChannels = false;
+  bool hasEngineHealthChannels = false;
+  bool hasRaceStrategyChannels = false;
 
   bool brakeAbsActive = false;
   bool isInPitLane = false;
@@ -390,6 +426,41 @@ struct LapTelemetryData {
   std::vector<float> brakeAbsCutPct;
   std::array<std::vector<float>, 4> brakeLinePressBar;
   std::vector<float> steeringWheelTorqueNm;
+  // Extended 60Hz driver/powertrain/chassis/GPS/race channels
+  std::vector<float> throttleRawPct;
+  std::vector<float> brakeRawPct;
+  std::vector<float> clutchPct;
+  std::vector<float> rpm;
+  std::vector<float> gear;
+  std::vector<float> shiftIndicatorPct; // 0..100%
+  std::vector<float> vertAccelG;
+  std::vector<float> rollRateDegS;
+  std::vector<float> pitchRateDegS;
+  std::vector<float> yawRad;
+  std::vector<float> windVelMs;
+  std::vector<float> windDirRad;
+  std::vector<float> steeringWheelPctTorque;
+  std::vector<double> gpsLatDeg;
+  std::vector<double> gpsLonDeg;
+  std::vector<float> gpsAltMeters;
+  std::vector<int8_t> trackSurfaceMaterial;
+  std::vector<float> nearestCarAheadMeters;
+
+  // Per-lap race, damage, engine health & atmosphere summary
+  bool hadYellowFlag = false;
+  bool hadBlueFlag = false;
+  bool hasCarDamage = false;
+  float maxPitRepairLeftSec = 0.0f;
+  float maxPitOptRepairLeftSec = 0.0f;
+  float maxWaterTempC = 0.0f;
+  float maxOilTempC = 0.0f;
+  float minOilPressBar = 0.0f;
+  uint32_t engineWarningsMask = 0;
+  float avgAirDensityKgM3 = 0.0f;
+  int32_t sessionLapsRemainAtEnd = -1;
+  float sessionTimeRemainAtEndSec = 0.0f;
+  float steeringWheelPeakForceNm = 0.0f;
+
   int8_t lastLiveAbsDial = -1;
   int8_t lastLiveTcDial = -1;
   bool hasWheelSpeedData = false;
@@ -397,6 +468,13 @@ struct LapTelemetryData {
   bool hasRideHeightData = false;
   bool hasBrakeAbsCutData = false;
   bool hasSteeringTorqueData = false;
+  bool hasThrottleRawData = false;
+  bool hasShiftIndicatorData = false;
+  bool hasFfbPctTorqueData = false;
+  bool hasGpsData = false;
+  bool hasVertRollPitchRateData = false;
+  bool hasEngineHealthData = false;
+  bool hasRaceStrategyData = false;
 
   [[nodiscard]] std::size_t size() const noexcept { return lapDistPct.size(); }
   [[nodiscard]] bool empty() const noexcept { return lapDistPct.empty(); }

@@ -73,6 +73,43 @@ struct MathChannelsData {
     float peakSteeringTorqueNm = 0.0f;       // Peak |SteeringWheelTorque|
     float frontTireTorqueDropoffPct = 0.0f;  // % of cornering where |steer| rises while |FFB torque| drops >12%
 
+    // Extended cross-system channels: TC Cut, Shift Coach, FFB Clipping, VertG/Curb Bumpstop, Roll/Pitch Rate, GPS/Wind/Traffic
+    std::vector<float> tcCutPct;             // Per-sample max(0, ThrottleRaw - Throttle) * 100
+    bool hasTcCutMetrics = false;
+    float maxTcCutPct = 0.0f;
+    float tcCutActivePctOfThrottle = 0.0f;
+
+    bool hasShiftMetrics = false;
+    int earlyShiftCount = 0;                 // Upshifts while ShiftIndicatorPct < 85%
+    int lateRevLimiterCount = 0;             // Upshifts/events hitting rev limiter (>=99% or >7400 rpm)
+    float revLimiterTimeSec = 0.0f;
+    float meanShiftIndicatorAtUpshiftPct = 0.0f;
+    std::vector<float> shiftEventDistMeters; // Distance (m) of each detected upshift
+    std::vector<uint8_t> shiftEventQuality;  // 0=optimal, 1=early, 2=late/limiter
+
+    bool hasFfbClippingMetrics = false;
+    float ffbClippingPct = 0.0f;             // % of cornering where |SteeringWheelPctTorque| >= 0.98
+    float peakFfbPctTorque = 0.0f;
+
+    bool hasVertRollPitchMetrics = false;
+    float peakVertAccelG = 1.0f;
+    float bumpstopOnBumpOrCurbPct = 0.0f;    // % of bumpstop hits coinciding with high VertAccel (>1.55G) or curb surface
+    float peakRollRateDegS = 0.0f;
+    float peakPitchRateDegS = 0.0f;
+    float meanEntryPitchRateDegS = 0.0f;
+
+    bool hasGpsTrackMap = false;
+    float elevationGainMeters = 0.0f;
+    float minAltitudeMeters = 0.0f;
+    float maxAltitudeMeters = 0.0f;
+
+    bool hasWindVectorMetrics = false;
+    float meanHeadwindKmh = 0.0f;            // + headwind, - tailwind
+    float maxCrosswindKmh = 0.0f;
+
+    float draftPctOfLap = 0.0f;              // Rival <40m ahead at >140 km/h
+    float trafficCornerPctOfLap = 0.0f;      // Rival <25m ahead in corners (|LatG| > 0.55G)
+
     // 2D closed track coordinates integrated from speed and yaw rate
     std::vector<float> trackMapX;
     std::vector<float> trackMapY;

@@ -71,10 +71,18 @@ private:
     std::vector<float> decYawX_;
     std::vector<float> decYaw_;
 
-    std::vector<float> decBumpX_;
-    std::vector<float> decFlBump_;
-    std::vector<float> decFrBumpX_;
-    std::vector<float> decFrBump_;
+    std::vector<float> decTcCutX_;
+    std::vector<float> decTcCut_;
+    std::vector<float> decRpmX_;
+    std::vector<float> decRpm_;
+    std::vector<float> decShiftIndX_;
+    std::vector<float> decShiftInd_;
+    std::vector<float> decAbsCutX_;
+    std::vector<float> decAbsCut_;
+    std::vector<float> earlyShiftX_;
+    std::vector<float> earlyShiftY_;
+    std::vector<float> lateShiftX_;
+    std::vector<float> lateShiftY_;
 
     std::vector<float> ggLat_;
     std::vector<float> ggLong_;

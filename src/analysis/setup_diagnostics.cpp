@@ -1033,6 +1033,29 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                   "Aviso de tecnica: aceleracion prematura antes del vertice detectada; corrige el gas antes de ablandar barras delanteras.",
                                                   "Technique warning: premature throttle before apex detected; fix throttle timing before softening front ARBs."));
                                             }
+                                            if (refLap.hasCarDamage) {
+                                              report.warnings.push_back(Tr(
+                                                  "ADVERTENCIA DE DANOS: la vuelta analizada registra reparaciones pendientes (PitRepairLeft > 0). No apliques cambios de setup hasta revisar una vuelta sin danos.",
+                                                  "DAMAGE WARNING: the analyzed lap has active pit repairs pending (PitRepairLeft > 0). Do not tune setup until inspecting an undamaged lap."));
+                                            }
+                                            if (math.hasTcCutMetrics && math.tcCutActivePctOfThrottle > 5.0f) {
+                                              report.warnings.push_back(
+                                                  IsEnglishActive()
+                                                      ? ("Active TC cut on exit (" + std::to_string(static_cast<int>(math.tcCutActivePctOfThrottle)) +
+                                                         "% of throttle, peak " + std::to_string(static_cast<int>(math.maxTcCutPct)) +
+                                                         "%): check steering unwind or rear traction (Rear Bump / Rear ARB).")
+                                                      : ("Corte de TC activo en salida (" + std::to_string(static_cast<int>(math.tcCutActivePctOfThrottle)) +
+                                                         "% del gas, pico " + std::to_string(static_cast<int>(math.maxTcCutPct)) +
+                                                         "%): revisa apertura de volante o traccion trasera (Rear Bump / Rear ARB)."));
+                                            }
+                                            if (math.hasFfbClippingMetrics && math.ffbClippingPct > 8.0f) {
+                                              report.warnings.push_back(
+                                                  IsEnglishActive()
+                                                      ? ("FFB clipping detected (" + std::to_string(static_cast<int>(math.ffbClippingPct)) +
+                                                         "% in corners): reduce iRacing FFB strength (F9 Auto) to feel front tire saturation clearly.")
+                                                      : ("Clipping de FFB detectado (" + std::to_string(static_cast<int>(math.ffbClippingPct)) +
+                                                         "% en curva): baja la fuerza FFB en iRacing (F9 Auto) para sentir mejor el limite delantero."));
+                                            }
 
                                             const bool en = IsEnglishActive();
 

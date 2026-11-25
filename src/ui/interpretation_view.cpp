@@ -73,6 +73,55 @@ void InterpretationView::Render(const TelemetryAnalysisResult& analysis,
         }
     }
 
+    if (analysis.hasTcCutData || analysis.hasShiftData || analysis.hasFfbClippingData ||
+        analysis.hasVertRollPitchData || analysis.hasEngineHealthData) {
+        bool firstExt = true;
+        if (analysis.hasTcCutData) {
+            const ImVec4 tcCol = (analysis.tcCutActivePct > 3.5f)
+                                     ? ImVec4(1.0f, 0.55f, 0.22f, 1.0f)
+                                     : ImVec4(0.45f, 0.90f, 0.58f, 1.0f);
+            ImGui::TextColored(tcCol, "TC Cut: %.1f%%", analysis.tcCutActivePct);
+            firstExt = false;
+        }
+        if (analysis.hasShiftData) {
+            if (!firstExt) ImGui::SameLine(0.0f, 14.0f);
+            const ImVec4 shCol = (analysis.earlyShiftCount >= 2 || analysis.revLimiterTimeSec > 0.30f)
+                                     ? ImVec4(1.0f, 0.72f, 0.25f, 1.0f)
+                                     : ImVec4(0.45f, 0.90f, 0.58f, 1.0f);
+            ImGui::TextColored(shCol, Tr(lang, "Cambios: %d cortos / %.2fs lim", "Shifts: %d early / %.2fs lim"),
+                               analysis.earlyShiftCount, analysis.revLimiterTimeSec);
+            firstExt = false;
+        }
+        if (analysis.hasFfbClippingData) {
+            if (!firstExt) ImGui::SameLine(0.0f, 14.0f);
+            const ImVec4 clipCol = (analysis.ffbClippingPct > 8.0f)
+                                       ? ImVec4(1.0f, 0.45f, 0.35f, 1.0f)
+                                       : ImVec4(0.45f, 0.90f, 0.58f, 1.0f);
+            ImGui::TextColored(clipCol, "FFB Clip: %.1f%%", analysis.ffbClippingPct);
+        }
+        if (analysis.hasVertRollPitchData || analysis.hasEngineHealthData || analysis.hasWindVectorData) {
+            bool firstRow3 = true;
+            if (analysis.hasVertRollPitchData) {
+                const ImVec4 rpCol = (analysis.peakRollRateDegS > 13.0f || analysis.meanEntryPitchRateDegS > 5.0f)
+                                         ? ImVec4(1.0f, 0.72f, 0.28f, 1.0f)
+                                         : ImVec4(0.75f, 0.85f, 0.95f, 1.0f);
+                ImGui::TextColored(rpCol,
+                                   Tr(lang, "Rolido %.1f | Cabeceo %.1f deg/s | Vert %.2f G",
+                                      "Roll %.1f | Pitch %.1f deg/s | Vert %.2f G"),
+                                   analysis.peakRollRateDegS, analysis.meanEntryPitchRateDegS, analysis.peakVertAccelG);
+                firstRow3 = false;
+            }
+            if (analysis.hasEngineHealthData && (analysis.maxWaterTempC > 10.0f || analysis.maxOilTempC > 10.0f)) {
+                if (!firstRow3) ImGui::SameLine(0.0f, 14.0f);
+                const ImVec4 engCol = (analysis.maxWaterTempC > 105.0f || analysis.maxOilTempC > 125.0f)
+                                          ? ImVec4(1.0f, 0.38f, 0.34f, 1.0f)
+                                          : ImVec4(0.75f, 0.85f, 0.95f, 1.0f);
+                ImGui::TextColored(engCol, Tr(lang, "Motor: Agua %.0fC / Aceite %.0fC", "Engine: Water %.0fC / Oil %.0fC"),
+                                   analysis.maxWaterTempC, analysis.maxOilTempC);
+            }
+        }
+    }
+
     ImGui::Spacing();
 
     for (std::size_t idx = 0; idx < analysis.findings.size(); ++idx) {

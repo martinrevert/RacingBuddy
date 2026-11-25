@@ -414,6 +414,27 @@ void EvaluateP1AndCornerInsights(const LapTelemetryData& lap,
     out.hasSteeringTorqueData = math.hasSteeringTorqueMetrics;
     out.frontTireTorqueDropoffPct = math.frontTireTorqueDropoffPct;
     out.maxFrontThermalRateCS = math.maxFrontThermalRateCS;
+    out.hasTcCutData = math.hasTcCutMetrics;
+    out.tcCutActivePct = math.tcCutActivePctOfThrottle;
+    out.maxTcCutPct = math.maxTcCutPct;
+    out.hasShiftData = math.hasShiftMetrics;
+    out.earlyShiftCount = math.earlyShiftCount;
+    out.revLimiterTimeSec = math.revLimiterTimeSec;
+    out.meanShiftIndicatorPct = math.meanShiftIndicatorAtUpshiftPct;
+    out.hasFfbClippingData = math.hasFfbClippingMetrics;
+    out.ffbClippingPct = math.ffbClippingPct;
+    out.hasVertRollPitchData = math.hasVertRollPitchMetrics;
+    out.peakVertAccelG = math.peakVertAccelG;
+    out.peakRollRateDegS = math.peakRollRateDegS;
+    out.meanEntryPitchRateDegS = math.meanEntryPitchRateDegS;
+    out.hasWindVectorData = math.hasWindVectorMetrics;
+    out.meanHeadwindKmh = math.meanHeadwindKmh;
+    out.maxCrosswindKmh = math.maxCrosswindKmh;
+    out.hasEngineHealthData = lap.hasEngineHealthData;
+    out.maxWaterTempC = lap.maxWaterTempC;
+    out.maxOilTempC = lap.maxOilTempC;
+    out.draftPctOfLap = math.draftPctOfLap;
+    out.trafficCornerPctOfLap = math.trafficCornerPctOfLap;
 
     // 1. Front Splitter Bottoming (CFSRrideHeight < 5 mm)
     if (math.hasRideHeightMetrics && math.splitterBottomingDetected && lap.splitterRideHeightMm.size() == n) {
@@ -651,6 +672,196 @@ void EvaluateP1AndCornerInsights(const LapTelemetryData& lap,
                 false
             });
         }
+    }
+
+    // 7. True Traction Control (TC) Cut on Exit (ThrottleRaw vs Throttle + Rear Traction Coupling)
+    if (math.hasTcCutMetrics && (math.tcCutActivePctOfThrottle > 3.5f || math.maxTcCutPct > 25.0f) &&
+        math.tcCutPct.size() == n) {
+        float peakDist = 0.0f;
+        float peakCut = 0.0f;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (math.tcCutPct[i] > peakCut) {
+                peakCut = math.tcCutPct[i];
+                peakDist = lap.lapDistMeters[i];
+            }
+        }
+        char diagBuf[320];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Traction Control cut engine power in %.1f%% of throttle application (peak %.0f%% cut near %.0f m, TC dial=%d, rear slip=%.1f%%). Excessive TC cut kills exit acceleration."
+                         : "El Control de Traccion (TC) recorto acelerador en %.1f%% de la aceleracion (pico %.0f%% cerca de %.0f m, dial TC=%d, slip trasero=%.1f%%). El corte de TC frena la salida de curva.",
+                      math.tcCutActivePctOfThrottle, peakCut, peakDist,
+                      lap.lastLiveTcDial >= 0 ? static_cast<int>(lap.lastLiveTcDial) : static_cast<int>(setup.tcSetting),
+                      math.peakTractionSlipRatio * 100.0f);
+        out.findings.push_back(TelemetryFinding{
+            "TC_EXIT_INTERVENTION",
+            FindingCategory::DriverTechnique,
+            (math.tcCutActivePctOfThrottle > 8.0f) ? FindingSeverity::Warning : FindingSeverity::Info,
+            en ? "Traction Control Intervention on Exit (ThrottleRaw vs Throttle)"
+               : "Intervencion del Control de Traccion en Salida (ThrottleRaw vs Throttle)",
+            diagBuf,
+            en ? "Unwind steering earlier before full throttle; if TC still cuts on clean exits, raise Rear Bump (+1 click) or soften Rear ARB / lower TC dial 1 step."
+               : "Abre direccion antes de pisar a fondo; si el TC sigue cortando con salida limpia, sube Rear Bump (+1 clic), ablanda Rear ARB o baja 1 punto el dial TC (F8).",
+            std::max(0.0f, peakDist - 30.0f),
+            peakDist + 45.0f,
+            0.12f,
+            false
+        });
+    }
+
+    // 8. Shift Timing Coach (Early Shifts & Rev Limiter Bounce)
+    if (math.hasShiftMetrics && (math.earlyShiftCount >= 2 || math.revLimiterTimeSec > 0.30f)) {
+        const float focusDist = !math.shiftEventDistMeters.empty() ? math.shiftEventDistMeters.front() : 0.0f;
+        char diagBuf[320];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Shift efficiency issue: %d early upshift(s) (<85%% ShiftIndicator, avg %.0f%%) and %.2f s spent on the rev limiter (%d late shifts). On the 228 hp GR86, suboptimal shift RPM costs straight-line speed."
+                         : "Perdida en cambios de marcha: %d cambio(s) prematuro(s) (<85%% ShiftIndicator, prom %.0f%%) y %.2f s pegado al limitador (%d cambios tardios). En el GR86 de 228 CV esto cuesta velocidad punta.",
+                      math.earlyShiftCount, math.meanShiftIndicatorAtUpshiftPct,
+                      math.revLimiterTimeSec, math.lateRevLimiterCount);
+        out.findings.push_back(TelemetryFinding{
+            "SHIFT_TIMING_COACH",
+            FindingCategory::DriverTechnique,
+            (math.revLimiterTimeSec > 0.60f || math.earlyShiftCount >= 4) ? FindingSeverity::Warning : FindingSeverity::Info,
+            en ? "Shift Timing & Rev Limiter Coach (RPM / ShiftIndicator)"
+               : "Coach de Cambios de Marcha y Limitador (RPM / ShiftIndicator)",
+            diagBuf,
+            en ? "Upshift cleanly at 92-98% ShiftIndicator (~7250-7350 RPM on GR86): avoid short-shifting below 85% and avoid bouncing off the limiter."
+               : "Sube de marcha al 92-98% del ShiftIndicator (~7250-7350 RPM en el GR86): evita cambiar corto por debajo del 85% y no golpees el corte de inyeccion.",
+            std::max(0.0f, focusDist - 40.0f),
+            focusDist + 60.0f,
+            0.11f,
+            false
+        });
+    }
+
+    // 9. FFB Clipping Detection (SteeringWheelPctTorque >= 98%)
+    if (math.hasFfbClippingMetrics && math.ffbClippingPct > 8.0f) {
+        char diagBuf[280];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Force Feedback is clipping in %.1f%% of loaded cornering (peak %.0f%% torque). Clipping flattens steering feel and masks front-tire understeer saturation."
+                         : "Tu volante sufre clipping de FFB en %.1f%% del apoyo en curva (pico %.0f%%). El clipping aplana las sensaciones y te oculta cuando el eje delantero pierde agarre.",
+                      math.ffbClippingPct, math.peakFfbPctTorque * 100.0f);
+        out.findings.push_back(TelemetryFinding{
+            "FFB_CLIPPING",
+            FindingCategory::DriverTechnique,
+            FindingSeverity::Warning,
+            en ? "Steering Wheel FFB Clipping Detected" : "Clipping de Force Feedback (FFB) en Volante",
+            diagBuf,
+            en ? "Lower iRacing FFB Strength (Auto button in F9 Black Box) by 10-15% so peak cornering torque stays below 95%."
+               : "Reduce la fuerza FFB en iRacing (boton Auto en caja negra F9) un 10-15% para que el pico en curva quede por debajo del 95%.",
+            0.0f,
+            lap.trackLengthMeters,
+            0.08f,
+            false
+        });
+    }
+
+    // 10. Curb/Bump vs Smooth-Asphalt Bumpstop Attribution + Transient Roll/Pitch Rate vs Low-Speed Dampers
+    if (math.hasVertRollPitchMetrics && math.maxFrontBumpstopPenetrationMm > 0.5f && math.bumpstopOnBumpOrCurbPct > 65.0f) {
+        char diagBuf[300];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "%.0f%% of front bumpstop hits coincide with high vertical G spikes (peak %.2f G) or curbs. This points to curb/bump compression rather than pure steady-state cornering bottoming."
+                         : "El %.0f%% de los golpes al tope delantero coinciden con picos verticales (pico %.2f G) o pianos. Esto indica compresion por baches/pianos mas que falta de apoyo en asfalto liso.",
+                      math.bumpstopOnBumpOrCurbPct, math.peakVertAccelG);
+        out.findings.push_back(TelemetryFinding{
+            "BUMPSTOP_CURB_ATTRIBUTION",
+            FindingCategory::ChassisSetup,
+            FindingSeverity::Info,
+            en ? "Bumpstop Hits Driven by Curbs / Vertical Bumps (VertAccel)"
+               : "Topes Causados por Pianos / Baches Verticales (VertAccel)",
+            diagBuf,
+            en ? "Avoid aggressive curb riding or shorten Front Bump Rubber by 1 step (e.g. -5 mm) before stiffening Front Springs (stiffer springs worsen curb compliance)."
+               : "Evita subirte tan duro a pianos o recorta Front Bump Rubber un paso (-5 mm) antes de endurecer muelles delanteros (muelles mas duros rebotan mas en pianos).",
+            std::max(0.0f, out.bumpstopContactDist - 25.0f),
+            out.bumpstopContactDist + 25.0f,
+            0.07f,
+            false
+        });
+    }
+
+    if (math.hasVertRollPitchMetrics && (math.peakRollRateDegS > 13.0f || math.meanEntryPitchRateDegS > 5.0f)) {
+        char diagBuf[280];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Rapid chassis transient rates detected (Peak Roll Rate %.1f deg/s, Entry Braking Pitch Rate %.1f deg/s), destabilizing weight transfer into turn-in."
+                         : "Transferencia de peso brusca detectada (Rolido pico %.1f deg/s, Cabeceo en frenada %.1f deg/s), desestabilizando el apoyo al iniciar el giro.",
+                      math.peakRollRateDegS, math.meanEntryPitchRateDegS);
+        out.findings.push_back(TelemetryFinding{
+            "TRANSIENT_ROLL_PITCH_RATE",
+            FindingCategory::ChassisSetup,
+            FindingSeverity::Info,
+            en ? "High Transient Roll/Pitch Rate (Low-Speed Dampers)"
+               : "Velocidad Alta de Rolido/Cabeceo (Amortiguadores Baja Vel.)",
+            diagBuf,
+            en ? "Tighten Front Bump (+1/+2 clicks) to slow braking dive and/or lower Rear Rebound (-1/-2 clicks) to restrain rear lift on entry."
+               : "Sube Front Bump (+1/+2 clics) para frenar el cabeceo al frenar y/o baja Rear Rebound (-1/-2 clics) para contener la expansion trasera en entrada.",
+            0.0f,
+            lap.trackLengthMeters,
+            0.08f,
+            false
+        });
+    }
+
+    // 11. Car Damage, Yellow Flags, Traffic/Draft & Engine Thermal Health
+    if (lap.hasCarDamage) {
+        char diagBuf[280];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Car damage active on this lap (Mandatory repair %.1f s, Optional %.1f s). Bent suspension or aero damage distorts balance, top speed, and setup diagnostics."
+                         : "Auto con danos activos en esta vuelta (Reparacion obligatoria %.1f s, opcional %.1f s). El dano aero o de suspension distorsiona el balance y los consejos de setup.",
+                      lap.maxPitRepairLeftSec, lap.maxPitOptRepairLeftSec);
+        out.findings.push_back(TelemetryFinding{
+            "CAR_DAMAGE_ACTIVE",
+            FindingCategory::ChassisSetup,
+            FindingSeverity::Critical,
+            en ? "Active Car Damage Detected (PitRepairLeft)" : "Danos Activos en el Auto (PitRepairLeft)",
+            diagBuf,
+            en ? "Do NOT tune mechanical setup from this damaged lap; select an undamaged lap for setup decisions."
+               : "NO ajustes el setup mecanico basandote en esta vuelta danada; selecciona una vuelta sin danos para decidir cambios.",
+            0.0f,
+            lap.trackLengthMeters,
+            0.25f,
+            true
+        });
+    }
+
+    if (lap.hasEngineHealthData && (lap.maxWaterTempC > 105.0f || lap.maxOilTempC > 125.0f)) {
+        char diagBuf[260];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "Elevated engine temperatures (Water %.1f C, Oil %.1f C, Min Oil Press %.1f bar) — check for radiator damage or prolonged slipstream."
+                         : "Temperaturas elevadas de motor (Agua %.1f C, Aceite %.1f C, Presion aceite min %.1f bar) — revisa si hay dano frontal o exceso de rebufo.",
+                      lap.maxWaterTempC, lap.maxOilTempC, lap.minOilPressBar);
+        out.findings.push_back(TelemetryFinding{
+            "ENGINE_OVERHEAT",
+            FindingCategory::ChassisSetup,
+            FindingSeverity::Warning,
+            en ? "Engine Thermal Alert (Water/Oil Temp)" : "Alerta Termica de Motor (Agua / Aceite)",
+            diagBuf,
+            en ? "Pull out of close slipstream on long straights to feed clean air to the radiator, or pit for repairs if damaged."
+               : "Sal del rebufo pegado en rectas largas para refrigerar el radiador, o pasa por boxes si tienes dano frontal.",
+            0.0f,
+            lap.trackLengthMeters,
+            0.05f,
+            false
+        });
+    }
+
+    if (lap.hadYellowFlag || math.trafficCornerPctOfLap > 15.0f || math.draftPctOfLap > 12.0f) {
+        char diagBuf[300];
+        std::snprintf(diagBuf, sizeof(diagBuf),
+                      en ? "External race factors on this lap: YellowFlag=%s | Draft=%.1f%% | Corner Traffic=%.1f%%. Lap time and top speed are affected by track traffic/flags."
+                         : "Factores externos de carrera en esta vuelta: Bandera Amarilla=%s | Rebufo=%.1f%% | Trafico en curva=%.1f%%. El tiempo y velocidad punta estan condicionados.",
+                      lap.hadYellowFlag ? "YES" : "NO", math.draftPctOfLap, math.trafficCornerPctOfLap);
+        out.findings.push_back(TelemetryFinding{
+            "RACE_TRAFFIC_FLAGS",
+            FindingCategory::DriverTechnique,
+            FindingSeverity::Info,
+            en ? "Race Context: Yellow Flags / Draft / Traffic" : "Contexto de Carrera: Banderas / Rebufo / Trafico",
+            diagBuf,
+            en ? "Compare against clean-air laps before judging aero drag or cornering pace loss."
+               : "Compara contra vueltas en aire limpio antes de evaluar perdida de ritmo o carga aerodinamica.",
+            0.0f,
+            lap.trackLengthMeters,
+            0.0f,
+            false
+        });
     }
 }
 
@@ -967,6 +1178,16 @@ const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary(AppLanguage lan
             "Antes de tocar la barra delantera para corregir subviraje, comprueba en Pedales que no estes aplicando gas antes del vertice ni soltando el freno de golpe antes de girar."
         },
         {
+            "throttle_shift_brake",
+            "4. Coach de Aceleracion, Cambios & Frenos (TC / Shift / ABS / RPM)",
+            "Integra en una sola grafica tus pedales reales vs crudos (corte de TC y ABS), el indicador de cambio optimo y las RPM/marchas para maximizar traccion y velocidad en recta.",
+            "Observa: (1) zonas naranjas de corte TC (ThrottleRaw > Throttle) al salir de curva, (2) zonas amarillas de corte ABS en frenada, y (3) la curva de RPM/ShiftIndicator al cambiar de marcha.",
+            "- Corte de TC frecuente en salida: abres gas demasiado pronto o con demasiado volante (o falta traccion trasera).\n"
+            "- Cambios prematuros (<85% ShiftIndicator) o rebotes al limitador (>99% / 7400 RPM): en el GR86 de 228 CV cuestan decimas valiosas en cada recta.\n"
+            "- Recorte ABS >25%: frena en el umbral del 70-80% y suelta suave hacia el vertice.",
+            "Cambia entre 92-98% del ShiftIndicator (~7250-7350 RPM), abre direccion antes de pisar a fondo para evitar cortes de TC y modula el freno para mantener el ABS por debajo del 20%."
+        },
+        {
             "bumpstop",
             "4. Canal Matematico: Contacto con Topes Delanteros (Bumpstop)",
             "Calcula la penetracion fisica de la suspension delantera sobre la goma progresiva (Bump Rubber), causa directa de subviraje brusco.",
@@ -1121,6 +1342,16 @@ const std::vector<ChartGlossaryEntry>& GetTelemetryChartGlossary(AppLanguage lan
             "- Sharp Yaw Rate spikes with little steering or counter-steer: OVERSTEER (rear axle sliding).\n"
             "- Two or three steering corrections mid-corner indicate platform instability.",
             "Before softening the front ARB for understeer, verify in Pedals that you are not opening throttle before the apex or dumping the brake before turn-in."
+        },
+        {
+            "throttle_shift_brake",
+            "4. Throttle, Shift & Brake Coach (TC / Shift / ABS / RPM)",
+            "Combines driver vs ECU-cut pedals (TC cut and ABS cut), optimal shift indicator, and RPM/gear trace in one view to maximize corner exit traction and straight-line acceleration.",
+            "Inspect: (1) orange TC cut zones (ThrottleRaw > Throttle) on corner exit, (2) yellow ABS cut zones under braking, and (3) RPM/ShiftIndicator at every upshift.",
+            "- Frequent TC cut on exit: opening full throttle too early with too much steering lock (or rear traction limit).\n"
+            "- Early upshifts (<85% ShiftIndicator) or rev-limiter bounce (>99% / 7400 RPM): on the 228 hp GR86, suboptimal shift RPM costs valuable tenths on every straight.\n"
+            "- ABS cut >25%: threshold-brake at 70-80% and bleed smoothly toward the apex.",
+            "Shift cleanly at 92-98% ShiftIndicator (~7250-7350 RPM), unwind steering earlier on exit to eliminate TC cut, and modulate braking so ABS stays below 20%."
         },
         {
             "bumpstop",

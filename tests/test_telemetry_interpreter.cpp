@@ -327,3 +327,106 @@ TEST_CASE("P2 SegmentLapCorners detects corners, directions, apex speeds, ABS cu
   }
   REQUIRE(foundWorstCorner);
 }
+
+TEST_CASE("Extended 60Hz channels compute TC cut, shift timing, FFB clipping, GPS map, wind, damage, and cross-system findings",
+          "[phase5][interpreter][extended_channels]") {
+  rb::LapTelemetryData lap{};
+  lap.lapNumber = 4;
+  lap.lapTimeSeconds = 95.0f;
+  lap.trackLengthMeters = 1200.0f;
+  lap.isValid = true;
+  lap.hasThrottleRawData = true;
+  lap.hasShiftIndicatorData = true;
+  lap.hasFfbPctTorqueData = true;
+  lap.hasGpsData = true;
+  lap.hasVertRollPitchRateData = true;
+  lap.hasEngineHealthData = true;
+  lap.hasCarDamage = true;
+  lap.maxPitRepairLeftSec = 12.0f;
+  lap.maxWaterTempC = 108.5f;
+  lap.maxOilTempC = 127.0f;
+  lap.minOilPressBar = 2.4f;
+  lap.hadYellowFlag = true;
+
+  constexpr int N = 120;
+  for (int i = 0; i < N; ++i) {
+    const float t = static_cast<float>(i) / 60.0f;
+    lap.sampleTimeSec.push_back(t);
+    lap.lapDistMeters.push_back(static_cast<float>(i) * 10.0f);
+    lap.lapDistPct.push_back(static_cast<float>(i) / static_cast<float>(N));
+    lap.speedKmh.push_back(150.0f);
+    // Simulate heavy TC cut on exit (raw 100%, effective 60% -> 40% TC cut)
+    lap.throttleRawPct.push_back(100.0f);
+    lap.throttlePct.push_back((i >= 20 && i < 50) ? 60.0f : 100.0f);
+    lap.brakePct.push_back(0.0f);
+    lap.steerAngleDeg.push_back(25.0f);
+    lap.yawRateRadS.push_back(0.25f);
+    lap.latAccelG.push_back(0.85f);
+    lap.longAccelG.push_back(0.20f);
+    lap.velocityXMs.push_back(41.6f);
+    lap.velocityYMs.push_back(0.5f);
+    lap.absActive.push_back(0.0f);
+    lap.flShockDeflMm.push_back(12.0f);
+    lap.frShockDeflMm.push_back(12.0f);
+    lap.rlShockDeflMm.push_back(10.0f);
+    lap.rrShockDeflMm.push_back(10.0f);
+    lap.flShockVelMmS.push_back(5.0f);
+    lap.frShockVelMmS.push_back(5.0f);
+    lap.rlShockVelMmS.push_back(5.0f);
+    lap.rrShockVelMmS.push_back(5.0f);
+    // Early upshifts at i=30 (gear 2->3 at 75% shift indicator) and i=60 (gear 3->4 at 78%)
+    const float gear = (i < 30) ? 2.0f : ((i < 60) ? 3.0f : 4.0f);
+    lap.gear.push_back(gear);
+    lap.rpm.push_back((i >= 80 && i < 105) ? 7480.0f : 6600.0f);
+    lap.shiftIndicatorPct.push_back((i >= 80 && i < 105) ? 100.0f : 76.0f);
+    // FFB clipping at 1.02 in corners
+    lap.steeringWheelPctTorque.push_back(1.02f);
+    // VertAccel + RollRate/PitchRate
+    lap.vertAccelG.push_back(1.75f);
+    lap.rollRateDegS.push_back(22.0f);
+    lap.pitchRateDegS.push_back(9.0f);
+    // GPS coordinates + elevation
+    lap.gpsLatDeg.push_back(42.3369 + static_cast<double>(i) * 0.00005);
+    lap.gpsLonDeg.push_back(-76.9272 + static_cast<double>(i) * 0.00004);
+    lap.gpsAltMeters.push_back(400.0f + static_cast<float>(i) * 0.25f);
+    // Wind & Traffic
+    lap.yawRad.push_back(0.0f);
+    lap.windVelMs.push_back(5.0f);
+    lap.windDirRad.push_back(0.0f);
+    lap.nearestCarAheadMeters.push_back(18.0f);
+  }
+
+  const rb::gr86::GarageSetup setup{};
+  const auto math = rb::ComputeMathChannels(lap, setup);
+  REQUIRE(math.hasTcCutMetrics);
+  REQUIRE(math.maxTcCutPct == Catch::Approx(40.0f).margin(0.5f));
+  REQUIRE(math.tcCutActivePctOfThrottle > 20.0f);
+  REQUIRE(math.hasShiftMetrics);
+  REQUIRE(math.earlyShiftCount == 2);
+  REQUIRE(math.revLimiterTimeSec > 0.35f);
+  REQUIRE(math.hasFfbClippingMetrics);
+  REQUIRE(math.ffbClippingPct > 90.0f);
+  REQUIRE(math.hasGpsTrackMap);
+  REQUIRE(math.elevationGainMeters > 20.0f);
+  REQUIRE(math.hasWindVectorMetrics);
+  REQUIRE(math.meanHeadwindKmh == Catch::Approx(18.0f).margin(0.5f));
+  REQUIRE(math.draftPctOfLap > 90.0f);
+  REQUIRE(math.trafficCornerPctOfLap > 90.0f);
+
+  const auto analysis = rb::AnalyzeLapTelemetry(lap, math, setup, nullptr);
+  auto hasFinding = [&](std::string_view id) {
+    for (const auto& f : analysis.findings) {
+      if (f.patternId == id) return true;
+    }
+    return false;
+  };
+  REQUIRE(hasFinding("TC_EXIT_INTERVENTION"));
+  REQUIRE(hasFinding("SHIFT_TIMING_COACH"));
+  REQUIRE(hasFinding("FFB_CLIPPING"));
+  REQUIRE(hasFinding("TRANSIENT_ROLL_PITCH_RATE"));
+  REQUIRE(hasFinding("CAR_DAMAGE_ACTIVE"));
+  REQUIRE(hasFinding("ENGINE_OVERHEAT"));
+  REQUIRE(hasFinding("RACE_TRAFFIC_FLAGS"));
+  REQUIRE(rb::LookupGlossaryEntry("throttle_shift_brake", rb::AppLanguage::Spanish) != nullptr);
+  REQUIRE(rb::LookupGlossaryEntry("throttle_shift_brake", rb::AppLanguage::English) != nullptr);
+}

@@ -29,20 +29,33 @@ struct IbtFieldMap {
     VarField lapBestLapTime;
     VarField speed;
     VarField throttle;
+    VarField throttleRaw;
     VarField brake;
+    VarField brakeRaw;
+    VarField clutch;
     VarField steeringWheelAngle;
+    VarField yaw;
     VarField yawRate;
     VarField latAccel;
     VarField longAccel;
+    VarField vertAccel;
     VarField roll;
+    VarField rollRate;
     VarField pitch;
+    VarField pitchRate;
+    VarField gpsLat;
+    VarField gpsLon;
+    VarField gpsAlt;
     VarField velocityX;
     VarField velocityY;
     VarField velocityZ;
     VarField rpm;
+    VarField shiftIndicatorPct;
     VarField gear;
     VarField trackTemp;
     VarField airTemp;
+    VarField airDensity;
+    VarField airPressure;
     VarField relativeHumidity;
     VarField trackWetness;
     VarField precipitation;
@@ -51,6 +64,21 @@ struct IbtFieldMap {
     VarField skies;
     VarField fuelLevel;
     VarField fuelUsePerHour;
+    VarField waterTemp;
+    VarField oilTemp;
+    VarField oilPress;
+    VarField engineWarnings;
+    VarField sessionFlags;
+    VarField pitRepairLeft;
+    VarField pitOptRepairLeft;
+    VarField sessionLapsRemainEx;
+    VarField sessionTimeRemain;
+    VarField playerCarIdx;
+    VarField carIdxLapDistPct;
+    VarField playerTrackSurface;
+    VarField playerTrackSurfaceMaterial;
+    VarField steeringWheelPctTorque;
+    VarField steeringWheelPeakForceNm;
     VarField brakeAbsActive;
     VarField isInPitLane;
     VarField onTrack;
@@ -87,26 +115,54 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
     else if (name == "LapBestLapTime") map.lapBestLapTime = field;
     else if (name == "Speed") map.speed = field;
     else if (name == "Throttle") map.throttle = field;
+    else if (name == "ThrottleRaw") map.throttleRaw = field;
     else if (name == "Brake") map.brake = field;
+    else if (name == "BrakeRaw") map.brakeRaw = field;
+    else if (name == "Clutch") map.clutch = field;
     else if (name == "SteeringWheelAngle") map.steeringWheelAngle = field;
+    else if (name == "Yaw") map.yaw = field;
     else if (name == "YawRate") map.yawRate = field;
     else if (name == "LatAccel") map.latAccel = field;
     else if (name == "LongAccel") map.longAccel = field;
+    else if (name == "VertAccel") map.vertAccel = field;
     else if (name == "Roll") map.roll = field;
+    else if (name == "RollRate") map.rollRate = field;
     else if (name == "Pitch") map.pitch = field;
+    else if (name == "PitchRate") map.pitchRate = field;
+    else if (name == "Lat") map.gpsLat = field;
+    else if (name == "Lon") map.gpsLon = field;
+    else if (name == "Alt") map.gpsAlt = field;
     else if (name == "VelocityX") map.velocityX = field;
     else if (name == "VelocityY") map.velocityY = field;
     else if (name == "VelocityZ") map.velocityZ = field;
     else if (name == "RPM") map.rpm = field;
+    else if (name == "ShiftIndicatorPct") map.shiftIndicatorPct = field;
     else if (name == "Gear") map.gear = field;
     else if (name == "TrackTempCrew" || name == "TrackTemp") map.trackTemp = field;
     else if (name == "AirTemp") map.airTemp = field;
+    else if (name == "AirDensity") map.airDensity = field;
+    else if (name == "AirPressure") map.airPressure = field;
     else if (name == "RelativeHumidity") map.relativeHumidity = field;
     else if (name == "TrackWetness") map.trackWetness = field;
     else if (name == "Precipitation") map.precipitation = field;
     else if (name == "WindVel") map.windVel = field;
     else if (name == "WindDir") map.windDir = field;
     else if (name == "Skies") map.skies = field;
+    else if (name == "WaterTemp") map.waterTemp = field;
+    else if (name == "OilTemp") map.oilTemp = field;
+    else if (name == "OilPress") map.oilPress = field;
+    else if (name == "EngineWarnings") map.engineWarnings = field;
+    else if (name == "SessionFlags") map.sessionFlags = field;
+    else if (name == "PitRepairLeft") map.pitRepairLeft = field;
+    else if (name == "PitOptRepairLeft") map.pitOptRepairLeft = field;
+    else if (name == "SessionLapsRemainEx") map.sessionLapsRemainEx = field;
+    else if (name == "SessionTimeRemain") map.sessionTimeRemain = field;
+    else if (name == "PlayerCarIdx") map.playerCarIdx = field;
+    else if (name == "CarIdxLapDistPct") map.carIdxLapDistPct = field;
+    else if (name == "PlayerTrackSurface") map.playerTrackSurface = field;
+    else if (name == "PlayerTrackSurfaceMaterial") map.playerTrackSurfaceMaterial = field;
+    else if (name == "SteeringWheelPctTorque" || name == "SteeringWheelPctTorqueSign") map.steeringWheelPctTorque = field;
+    else if (name == "SteeringWheelPeakForceNm") map.steeringWheelPeakForceNm = field;
     else if (name == "FuelLevel") map.fuelLevel = field;
     else if (name == "FuelUsePerHour") {
         map.fuelUsePerHour = field;
@@ -114,7 +170,8 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
         const std::string_view unit(vh.unit, ulen);
         map.fuelUseIsKgPerHour = (unit.find("kg") != std::string_view::npos || unit.find("KG") != std::string_view::npos);
     }
-    else if (name == "BrakeABSactive") map.brakeAbsActive = field;
+
+    if (name == "BrakeABSactive") map.brakeAbsActive = field;
     else if (name == "IsInPitLane" || name == "OnPitRoad") map.isInPitLane = field;
     else if (name == "IsOnTrack") map.onTrack = field;
     else if (name == "LFshockDefl") map.shockDefl[0] = field;
@@ -468,6 +525,10 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         int8_t maxWetness = 0;
         int8_t lastSkies = 0;
 
+        double sumAirDensity = 0.0;
+        std::size_t airDensSamples = 0;
+        float minOilBar = 1e9f;
+
         for (std::size_t i = startIdx; i < endExclusive; ++i) {
             const TelemetrySample& s = samples[i];
             if (s.hasWeatherChannels || s.trackTempC > 0.5f || s.airTempC > 0.5f) {
@@ -479,6 +540,31 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
                 maxWetness = std::max(maxWetness, s.trackWetness);
                 lastSkies = s.skies;
                 ++weatherSamples;
+            }
+            if (s.airDensityKgM3 > 0.5f && s.airDensityKgM3 < 2.0f) {
+                sumAirDensity += static_cast<double>(s.airDensityKgM3);
+                ++airDensSamples;
+            }
+            if (s.hasRaceStrategyChannels) {
+                lap.hasRaceStrategyData = true;
+                // iRacing SessionFlags: yellow=0x0008, yellowWaving=0x4000, caution=0x40000000, blue=0x0020
+                if ((s.sessionFlags & (0x0008u | 0x4000u | 0x40000000u)) != 0u) lap.hadYellowFlag = true;
+                if ((s.sessionFlags & 0x0020u) != 0u) lap.hadBlueFlag = true;
+                lap.maxPitRepairLeftSec = std::max(lap.maxPitRepairLeftSec, s.pitRepairLeftSec);
+                lap.maxPitOptRepairLeftSec = std::max(lap.maxPitOptRepairLeftSec, s.pitOptRepairLeftSec);
+                if (s.pitRepairLeftSec > 0.5f || s.pitOptRepairLeftSec > 5.0f) lap.hasCarDamage = true;
+                if (s.sessionLapsRemain >= 0) lap.sessionLapsRemainAtEnd = s.sessionLapsRemain;
+                if (s.sessionTimeRemainSec > 0.0f) lap.sessionTimeRemainAtEndSec = s.sessionTimeRemainSec;
+            }
+            if (s.hasEngineHealthChannels) {
+                lap.hasEngineHealthData = true;
+                lap.maxWaterTempC = std::max(lap.maxWaterTempC, s.waterTempC);
+                lap.maxOilTempC = std::max(lap.maxOilTempC, s.oilTempC);
+                if (s.oilPressBar > 0.05f && s.rpm > 1200.0f) minOilBar = std::min(minOilBar, s.oilPressBar);
+                lap.engineWarningsMask |= s.engineWarnings;
+            }
+            if (s.steeringWheelPeakForceNm > lap.steeringWheelPeakForceNm) {
+                lap.steeringWheelPeakForceNm = s.steeringWheelPeakForceNm;
             }
             if (s.isInPitLane) {
                 if (s.lapDistPct < 0.28f) startsInPit = true;
@@ -558,9 +644,32 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
             lap.splitterRideHeightMm.push_back(s.splitterRideHeightM * kMetersToMm);
             lap.brakeAbsCutPct.push_back(s.brakeAbsCutPct);
             lap.steeringWheelTorqueNm.push_back(s.steeringWheelTorqueNm);
+            lap.throttleRawPct.push_back(std::clamp(s.throttleRaw * 100.0f, 0.0f, 100.0f));
+            lap.brakeRawPct.push_back(std::clamp(s.brakeRaw * 100.0f, 0.0f, 100.0f));
+            lap.clutchPct.push_back(std::clamp(s.clutch * 100.0f, 0.0f, 100.0f));
+            lap.rpm.push_back(s.rpm);
+            lap.gear.push_back(static_cast<float>(s.gear));
+            lap.shiftIndicatorPct.push_back(std::clamp(s.shiftIndicatorPct * 100.0f, 0.0f, 100.0f));
+            lap.vertAccelG.push_back(SafeDivide(s.vertAccelMs2, kGravityMs2, 1.0f));
+            lap.rollRateDegS.push_back(s.rollRateRadS * kRadToDeg);
+            lap.pitchRateDegS.push_back(s.pitchRateRadS * kRadToDeg);
+            lap.yawRad.push_back(s.yawRad);
+            lap.windVelMs.push_back(s.windVelMs);
+            lap.windDirRad.push_back(s.windDirRad);
+            lap.steeringWheelPctTorque.push_back(s.steeringWheelPctTorque);
+            lap.gpsLatDeg.push_back(s.gpsLatDeg);
+            lap.gpsLonDeg.push_back(s.gpsLonDeg);
+            lap.gpsAltMeters.push_back(s.gpsAltMeters);
+            lap.trackSurfaceMaterial.push_back(s.playerTrackSurfaceMaterial);
+            lap.nearestCarAheadMeters.push_back(s.nearestCarAheadMeters);
             if (s.hasRideHeightChannels) lap.hasRideHeightData = true;
             if (s.hasBrakeAbsCutChannel) lap.hasBrakeAbsCutData = true;
             if (s.hasSteeringTorqueChannel) lap.hasSteeringTorqueData = true;
+            if (s.hasThrottleRawChannel) lap.hasThrottleRawData = true;
+            if (s.hasShiftIndicatorChannel) lap.hasShiftIndicatorData = true;
+            if (s.hasFfbPctTorqueChannel) lap.hasFfbPctTorqueData = true;
+            if (s.hasGpsChannels && (std::fabs(s.gpsLatDeg) > 1e-4 || std::fabs(s.gpsLonDeg) > 1e-4)) lap.hasGpsData = true;
+            if (s.hasVertRollPitchRateChannels) lap.hasVertRollPitchRateData = true;
             if (s.liveAbsDial >= 0) lap.lastLiveAbsDial = s.liveAbsDial;
             if (s.liveTcDial >= 0) lap.lastLiveTcDial = s.liveTcDial;
         }
@@ -588,6 +697,12 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
             lap.maxTrackWetness = maxWetness;
             lap.skies = lastSkies;
             lap.hasWeatherData = true;
+        }
+        if (airDensSamples > 0) {
+            lap.avgAirDensityKgM3 = static_cast<float>(sumAirDensity / static_cast<double>(airDensSamples));
+        }
+        if (minOilBar < 1e8f) {
+            lap.minOilPressBar = minOilBar;
         }
 
         // iRacing updates LapLastLapTime ~1.2..3.5s after crossing Start/Finish while temporarily holding
@@ -790,21 +905,40 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
 
         s.speedMs = ReadFloat(frame.data(), header.bufLen, fieldMap.speed, 0.0f);
         s.throttle = ReadFloat(frame.data(), header.bufLen, fieldMap.throttle, 0.0f);
+        s.hasThrottleRawChannel = (fieldMap.throttleRaw.offset >= 0);
+        s.throttleRaw = s.hasThrottleRawChannel ? ReadFloat(frame.data(), header.bufLen, fieldMap.throttleRaw, s.throttle) : s.throttle;
         s.brake = ReadFloat(frame.data(), header.bufLen, fieldMap.brake, 0.0f);
+        s.brakeRaw = (fieldMap.brakeRaw.offset >= 0) ? ReadFloat(frame.data(), header.bufLen, fieldMap.brakeRaw, s.brake) : s.brake;
+        s.clutch = ReadFloat(frame.data(), header.bufLen, fieldMap.clutch, 0.0f);
         s.steeringWheelAngleRad = ReadFloat(frame.data(), header.bufLen, fieldMap.steeringWheelAngle, 0.0f);
+        s.yawRad = ReadFloat(frame.data(), header.bufLen, fieldMap.yaw, 0.0f);
         s.yawRateRadS = ReadFloat(frame.data(), header.bufLen, fieldMap.yawRate, 0.0f);
         s.latAccelMs2 = ReadFloat(frame.data(), header.bufLen, fieldMap.latAccel, 0.0f);
         s.longAccelMs2 = ReadFloat(frame.data(), header.bufLen, fieldMap.longAccel, 0.0f);
+        s.vertAccelMs2 = ReadFloat(frame.data(), header.bufLen, fieldMap.vertAccel, 9.80665f);
         s.rollRad = ReadFloat(frame.data(), header.bufLen, fieldMap.roll, 0.0f);
+        s.rollRateRadS = ReadFloat(frame.data(), header.bufLen, fieldMap.rollRate, 0.0f);
         s.pitchRad = ReadFloat(frame.data(), header.bufLen, fieldMap.pitch, 0.0f);
+        s.pitchRateRadS = ReadFloat(frame.data(), header.bufLen, fieldMap.pitchRate, 0.0f);
+        s.hasVertRollPitchRateChannels = (fieldMap.vertAccel.offset >= 0 || fieldMap.rollRate.offset >= 0 || fieldMap.pitchRate.offset >= 0);
+        s.hasGpsChannels = (fieldMap.gpsLat.offset >= 0 && fieldMap.gpsLon.offset >= 0);
+        if (s.hasGpsChannels) {
+            s.gpsLatDeg = ReadDouble(frame.data(), header.bufLen, fieldMap.gpsLat, 0.0);
+            s.gpsLonDeg = ReadDouble(frame.data(), header.bufLen, fieldMap.gpsLon, 0.0);
+            s.gpsAltMeters = ReadFloat(frame.data(), header.bufLen, fieldMap.gpsAlt, 0.0f);
+        }
         s.velocityX = ReadFloat(frame.data(), header.bufLen, fieldMap.velocityX, s.speedMs);
         s.velocityY = ReadFloat(frame.data(), header.bufLen, fieldMap.velocityY, 0.0f);
         s.velocityZ = ReadFloat(frame.data(), header.bufLen, fieldMap.velocityZ, 0.0f);
         s.rpm = ReadFloat(frame.data(), header.bufLen, fieldMap.rpm, 0.0f);
+        s.hasShiftIndicatorChannel = (fieldMap.shiftIndicatorPct.offset >= 0);
+        s.shiftIndicatorPct = ReadFloat(frame.data(), header.bufLen, fieldMap.shiftIndicatorPct, 0.0f);
         s.gear = static_cast<int8_t>(ReadInt(frame.data(), header.bufLen, fieldMap.gear, 0));
 
         s.trackTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.trackTemp, recording.metadata.track.trackTempC);
         s.airTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.airTemp, recording.metadata.track.airTempC);
+        s.airDensityKgM3 = ReadFloat(frame.data(), header.bufLen, fieldMap.airDensity, 1.225f);
+        s.airPressureHg = ReadFloat(frame.data(), header.bufLen, fieldMap.airPressure, 29.92f);
         s.hasWeatherChannels = (fieldMap.trackTemp.offset >= 0 || fieldMap.airTemp.offset >= 0 ||
                                 fieldMap.relativeHumidity.offset >= 0 || fieldMap.trackWetness.offset >= 0);
         if (fieldMap.relativeHumidity.offset >= 0) {
@@ -819,6 +953,43 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
         s.windDirRad = ReadFloat(frame.data(), header.bufLen, fieldMap.windDir, 0.0f);
         s.trackWetness = static_cast<int8_t>(std::clamp(ReadInt(frame.data(), header.bufLen, fieldMap.trackWetness, 0), 0, 7));
         s.skies = static_cast<int8_t>(std::clamp(ReadInt(frame.data(), header.bufLen, fieldMap.skies, 0), 0, 3));
+        s.hasEngineHealthChannels = (fieldMap.waterTemp.offset >= 0 || fieldMap.oilTemp.offset >= 0 || fieldMap.oilPress.offset >= 0);
+        s.waterTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.waterTemp, 0.0f);
+        s.oilTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.oilTemp, 0.0f);
+        s.oilPressBar = ReadFloat(frame.data(), header.bufLen, fieldMap.oilPress, 0.0f);
+        s.engineWarnings = static_cast<uint32_t>(ReadInt(frame.data(), header.bufLen, fieldMap.engineWarnings, 0));
+        s.hasRaceStrategyChannels = (fieldMap.sessionFlags.offset >= 0 || fieldMap.pitRepairLeft.offset >= 0);
+        s.sessionFlags = static_cast<uint32_t>(ReadInt(frame.data(), header.bufLen, fieldMap.sessionFlags, 0));
+        s.pitRepairLeftSec = ReadFloat(frame.data(), header.bufLen, fieldMap.pitRepairLeft, 0.0f);
+        s.pitOptRepairLeftSec = ReadFloat(frame.data(), header.bufLen, fieldMap.pitOptRepairLeft, 0.0f);
+        s.sessionLapsRemain = ReadInt(frame.data(), header.bufLen, fieldMap.sessionLapsRemainEx, -1);
+        s.sessionTimeRemainSec = static_cast<float>(ReadDouble(frame.data(), header.bufLen, fieldMap.sessionTimeRemain, 0.0));
+        s.playerTrackSurface = static_cast<int8_t>(std::clamp(ReadInt(frame.data(), header.bufLen, fieldMap.playerTrackSurface, 3), -1, 4));
+        s.playerTrackSurfaceMaterial = static_cast<int8_t>(std::clamp(ReadInt(frame.data(), header.bufLen, fieldMap.playerTrackSurfaceMaterial, 0), 0, 63));
+        s.hasFfbPctTorqueChannel = (fieldMap.steeringWheelPctTorque.offset >= 0);
+        s.steeringWheelPctTorque = std::fabs(ReadFloat(frame.data(), header.bufLen, fieldMap.steeringWheelPctTorque, 0.0f));
+        s.steeringWheelPeakForceNm = ReadFloat(frame.data(), header.bufLen, fieldMap.steeringWheelPeakForceNm, 0.0f);
+        if (fieldMap.carIdxLapDistPct.offset >= 0 && fieldMap.carIdxLapDistPct.type == irsdk::VarType::Float &&
+            fieldMap.carIdxLapDistPct.count > 1) {
+            const int playerIdx = ReadInt(frame.data(), header.bufLen, fieldMap.playerCarIdx, -1);
+            const int count = std::min(fieldMap.carIdxLapDistPct.count, 64);
+            const std::size_t baseOff = static_cast<std::size_t>(fieldMap.carIdxLapDistPct.offset);
+            if (baseOff + static_cast<std::size_t>(count) * sizeof(float) <= static_cast<std::size_t>(header.bufLen)) {
+                const float trkLen = (recording.metadata.track.trackLengthMeters > 100.0f) ? recording.metadata.track.trackLengthMeters : 3660.0f;
+                float minGapPct = 1.0f;
+                for (int c = 0; c < count; ++c) {
+                    if (c == playerIdx) continue;
+                    float pct = -1.0f;
+                    std::memcpy(&pct, frame.data() + baseOff + static_cast<std::size_t>(c) * sizeof(float), sizeof(float));
+                    if (pct >= 0.0f && pct <= 1.0f) {
+                        float diff = pct - s.lapDistPct;
+                        if (diff < 0.0f) diff += 1.0f;
+                        if (diff > 0.0004f && diff < minGapPct) minGapPct = diff;
+                    }
+                }
+                if (minGapPct < 0.5f) s.nearestCarAheadMeters = minGapPct * trkLen;
+            }
+        }
         s.fuelLevelLiters = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelLevel, 25.0f);
         const float rawFuelUse = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelUsePerHour, 0.0f);
         const float fuelDensity = (recording.metadata.fuelKgPerLtr > 0.4f && recording.metadata.fuelKgPerLtr < 1.5f)
@@ -833,8 +1004,15 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
         s.hasSteeringTorqueChannel = (fieldMap.steeringWheelTorque.offset >= 0);
         s.splitterRideHeightM = ReadFloat(frame.data(), header.bufLen, fieldMap.splitterRideHeight, 0.0f);
         if (s.hasBrakeAbsCutChannel) {
-            const float rawCut = std::fabs(ReadFloat(frame.data(), header.bufLen, fieldMap.brakeAbsCutPct, 0.0f));
-            s.brakeAbsCutPct = std::clamp((rawCut <= 1.05f) ? (rawCut * 100.0f) : rawCut, 0.0f, 100.0f);
+            // In iRacing .ibt, BrakeABScutPct is 1.0 when 100% brake pressure passes through (0% cut)
+            // and drops below 1.0 when ABS bleeds pressure (e.g. 0.85 = 15% ABS cut).
+            const float rawPass = ReadFloat(frame.data(), header.bufLen, fieldMap.brakeAbsCutPct, 1.0f);
+            if (s.brake > 0.03f || s.brakeAbsActive) {
+                const float passNorm = (rawPass > 1.05f) ? (rawPass / 100.0f) : rawPass;
+                s.brakeAbsCutPct = std::clamp((1.0f - passNorm) * 100.0f, 0.0f, 100.0f);
+            } else {
+                s.brakeAbsCutPct = 0.0f;
+            }
         }
         s.steeringWheelTorqueNm = ReadFloat(frame.data(), header.bufLen, fieldMap.steeringWheelTorque, 0.0f);
         if (fieldMap.dcAbs.offset >= 0) {

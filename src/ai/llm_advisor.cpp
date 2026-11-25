@@ -794,6 +794,41 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
             }
         }
 
+        // Section 2C: Extended 60Hz Cross-System Metrics (TC Cut, Shifts, FFB Clip, Roll/Pitch Rate, Wind, Engine, Traffic)
+        {
+            const auto& la = req.lapAnalysis;
+            if (la.hasTcCutData || la.hasShiftData || la.hasFfbClippingData ||
+                la.hasVertRollPitchData || la.hasEngineHealthData || la.hasWindVectorData) {
+                ss << (english ? "\n2C. EXTENDED 60HZ CROSS-SYSTEM TELEMETRY:\n"
+                               : "\n2C. TELEMETRIA EXTENDIDA 60HZ (SISTEMAS ACOPLADOS):\n");
+                if (la.hasTcCutData) {
+                    ss << "  TC Cut: " << la.tcCutActivePct << "% active (peak " << la.maxTcCutPct << "%)\n";
+                }
+                if (la.hasShiftData) {
+                    ss << "  Shifts: Early=" << la.earlyShiftCount << " | RevLimiter=" << la.revLimiterTimeSec
+                       << " s | AvgShiftInd=" << la.meanShiftIndicatorPct << "%\n";
+                }
+                if (la.hasFfbClippingData) {
+                    ss << "  FFB Clipping: " << la.ffbClippingPct << "%\n";
+                }
+                if (la.hasVertRollPitchData) {
+                    ss << "  Transient Chassis: PeakRollRate=" << la.peakRollRateDegS
+                       << " deg/s | EntryPitchRate=" << la.meanEntryPitchRateDegS
+                       << " deg/s | PeakVertG=" << la.peakVertAccelG << " G\n";
+                }
+                if (la.hasWindVectorData) {
+                    ss << "  Wind: MeanHeadwind=" << la.meanHeadwindKmh
+                       << " km/h | MaxCrosswind=" << la.maxCrosswindKmh << " km/h\n";
+                }
+                if (la.hasEngineHealthData) {
+                    ss << "  Engine: MaxWater=" << la.maxWaterTempC << " C | MaxOil=" << la.maxOilTempC << " C\n";
+                }
+                if (la.draftPctOfLap > 1.0f || la.trafficCornerPctOfLap > 1.0f) {
+                    ss << "  Traffic/Draft: Draft=" << la.draftPctOfLap << "% | CornerTraffic=" << la.trafficCornerPctOfLap << "%\n";
+                }
+            }
+        }
+
         // On-demand deep-dive slices so prompts stay compact unless the driver asks about a specific subsystem
         if (topics.asksBraking) {
             const auto& la = req.lapAnalysis;
@@ -976,6 +1011,8 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
                            << "/Rain=" << static_cast<int>(lap.maxPrecipitationPct) << "%";
                     }
                 }
+                if (lap.hasCarDamage) ss << ", DAMAGED";
+                if (lap.hadYellowFlag) ss << ", YELLOW";
                 ss << ")\n";
             }
         }
@@ -1156,6 +1193,8 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
                        << "/Lluvia=" << static_cast<int>(lap.maxPrecipitationPct) << "%";
                 }
             }
+            if (lap.hasCarDamage) ss << ", DANADO";
+            if (lap.hadYellowFlag) ss << ", AMARILLA";
             ss << ")\n";
         }
     }

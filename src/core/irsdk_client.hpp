@@ -42,6 +42,7 @@ private:
     struct CachedVar {
         int32_t offset = -1;
         irsdk::VarType type = irsdk::VarType::Float;
+        int32_t count = 1;
     };
 
     struct OffsetTable {
@@ -55,20 +56,33 @@ private:
         CachedVar lapBestLapTime;
         CachedVar speed;
         CachedVar throttle;
+        CachedVar throttleRaw;
         CachedVar brake;
+        CachedVar brakeRaw;
+        CachedVar clutch;
         CachedVar steeringWheelAngle;
+        CachedVar yaw;
         CachedVar yawRate;
         CachedVar latAccel;
         CachedVar longAccel;
+        CachedVar vertAccel;
         CachedVar roll;
+        CachedVar rollRate;
         CachedVar pitch;
+        CachedVar pitchRate;
+        CachedVar gpsLat;
+        CachedVar gpsLon;
+        CachedVar gpsAlt;
         CachedVar velocityX;
         CachedVar velocityY;
         CachedVar velocityZ;
         CachedVar rpm;
+        CachedVar shiftIndicatorPct;
         CachedVar gear;
         CachedVar trackTemp;
         CachedVar airTemp;
+        CachedVar airDensity;
+        CachedVar airPressure;
         CachedVar relativeHumidity;
         CachedVar trackWetness;
         CachedVar precipitation;
@@ -77,6 +91,21 @@ private:
         CachedVar skies;
         CachedVar fuelLevel;
         CachedVar fuelUsePerHour;
+        CachedVar waterTemp;
+        CachedVar oilTemp;
+        CachedVar oilPress;
+        CachedVar engineWarnings;
+        CachedVar sessionFlags;
+        CachedVar pitRepairLeft;
+        CachedVar pitOptRepairLeft;
+        CachedVar sessionLapsRemainEx;
+        CachedVar sessionTimeRemain;
+        CachedVar playerCarIdx;
+        CachedVar carIdxLapDistPct;
+        CachedVar playerTrackSurface;
+        CachedVar playerTrackSurfaceMaterial;
+        CachedVar steeringWheelPctTorque;
+        CachedVar steeringWheelPeakForceNm;
         CachedVar brakeAbsActive;
         CachedVar isInPitLane;
         CachedVar onTrack;

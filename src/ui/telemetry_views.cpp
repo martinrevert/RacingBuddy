@@ -197,15 +197,49 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
         DecimateMinMax(lap_->lapDistMeters, lap_->yawRateRadS, maxBuckets,
                        decYawX_, decYaw_);
 
-        if (math_ && math_->frontLeftBumpstopDeflMm.size() == n) {
-          DecimateMinMax(lap_->lapDistMeters, math_->frontLeftBumpstopDeflMm,
-                         maxBuckets, decBumpX_, decFlBump_);
-          DecimateMinMax(lap_->lapDistMeters, math_->frontRightBumpstopDeflMm,
-                         maxBuckets, decFrBumpX_, decFrBump_);
+        if (math_ && math_->tcCutPct.size() == n) {
+          DecimateMinMax(lap_->lapDistMeters, math_->tcCutPct, maxBuckets,
+                         decTcCutX_, decTcCut_);
         } else {
-          decBumpX_.clear();
-          decFlBump_.clear();
-          decFrBump_.clear();
+          decTcCutX_.clear();
+          decTcCut_.clear();
+        }
+        if (lap_->rpm.size() == n) {
+          DecimateMinMax(lap_->lapDistMeters, lap_->rpm, maxBuckets, decRpmX_,
+                         decRpm_);
+        } else {
+          decRpmX_.clear();
+          decRpm_.clear();
+        }
+        if (lap_->hasShiftIndicatorData && lap_->shiftIndicatorPct.size() == n) {
+          DecimateMinMax(lap_->lapDistMeters, lap_->shiftIndicatorPct,
+                         maxBuckets, decShiftIndX_, decShiftInd_);
+        } else {
+          decShiftIndX_.clear();
+          decShiftInd_.clear();
+        }
+        if (lap_->hasBrakeAbsCutData && lap_->brakeAbsCutPct.size() == n) {
+          DecimateMinMax(lap_->lapDistMeters, lap_->brakeAbsCutPct, maxBuckets,
+                         decAbsCutX_, decAbsCut_);
+        } else {
+          decAbsCutX_.clear();
+          decAbsCut_.clear();
+        }
+        earlyShiftX_.clear();
+        earlyShiftY_.clear();
+        lateShiftX_.clear();
+        lateShiftY_.clear();
+        if (math_ && math_->shiftEventDistMeters.size() == math_->shiftEventQuality.size()) {
+          for (std::size_t k = 0; k < math_->shiftEventDistMeters.size(); ++k) {
+            const float xDisp = DistMetersToDisplay(math_->shiftEventDistMeters[k], unitSystem_);
+            if (math_->shiftEventQuality[k] == 1) {
+              earlyShiftX_.push_back(xDisp);
+              earlyShiftY_.push_back(92.0f);
+            } else if (math_->shiftEventQuality[k] == 2) {
+              lateShiftX_.push_back(xDisp);
+              lateShiftY_.push_back(100.0f);
+            }
+          }
         }
 
         if (unitSystem_ == UnitSystem::Imperial) {
@@ -221,14 +255,12 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
           scaleX(decAbsX_);
           scaleX(decSteerX_);
           scaleX(decYawX_);
-          scaleX(decBumpX_);
-          scaleX(decFrBumpX_);
+          scaleX(decTcCutX_);
+          scaleX(decRpmX_);
+          scaleX(decShiftIndX_);
+          scaleX(decAbsCutX_);
           for (float &s : decSpeed_)
             s = SpeedKmhToDisplay(s, UnitSystem::Imperial);
-          for (float &b : decFlBump_)
-            b = LengthMmToDisplay(b, UnitSystem::Imperial);
-          for (float &b : decFrBump_)
-            b = LengthMmToDisplay(b, UnitSystem::Imperial);
         }
 
         // G-G Friction Circle (stride-decimated to <= 1200 points for 144Hz GPU
@@ -326,12 +358,10 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
 
     const char *distUnit = DistanceUnitLabel(unitSystem_);
     const char *speedUnit = SpeedUnitLabel(unitSystem_);
-    const char *fineUnit = LengthFineUnitLabel(unitSystem_);
     const char *dampUnit = DamperVelUnitLabel(unitSystem_);
 
     char distAxisLabel[48];
     char speedAxisLabel[48];
-    char bumpAxisLabel[48];
     char dampAxisLabel[48];
     char mapXAxisLabel[32];
     char mapYAxisLabel[32];
@@ -339,8 +369,6 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
                   distUnit);
     std::snprintf(speedAxisLabel, sizeof(speedAxisLabel), Tr(lang, "Velocidad (%s)", "Speed (%s)"),
                   speedUnit);
-    std::snprintf(bumpAxisLabel, sizeof(bumpAxisLabel),
-                  Tr(lang, "Deflexion vs Tope (%s)", "Bumpstop Deflection (%s)"), fineUnit);
     std::snprintf(dampAxisLabel, sizeof(dampAxisLabel), Tr(lang, "Velocidad (%s)", "Velocity (%s)"),
                   dampUnit);
     std::snprintf(mapXAxisLabel, sizeof(mapXAxisLabel), "X (%s)", distUnit);
@@ -545,54 +573,104 @@ void TelemetryWorkbenchView::RebuildPreallocatedBuffers(
             ImPlot::EndPlot();
           }
 
-          // 4. Front Bumpstop Engagement Channel
-          ImGui::Text(Tr(lang,
-                         "4. Canal Matematico: Contacto con Topes Delanteros (%s)",
-                         "4. Math Channel: Front Bumpstop Contact (%s)"),
-                      fineUnit);
-          RenderGlossaryHelpButton("bumpstop");
-          if (ImPlot::BeginPlot("##Bumpstop", ImVec2(-1.0f, hBump),
+          // 4. Throttle, Shift & Brake Coach (TC Cut / Shift Indicator / RPM / ABS Cut)
+          ImGui::TextUnformatted(Tr(lang,
+                                    "4. Coach de Aceleracion, Cambios & Frenos (TC / Shift / ABS / RPM)",
+                                    "4. Throttle, Shift & Brake Coach (TC / Shift / ABS / RPM)"));
+          RenderGlossaryHelpButton("throttle_shift_brake");
+          if (math_) {
+            ImGui::SameLine(0.0f, 12.0f);
+            ImGui::TextDisabled(
+                Tr(lang,
+                   "TC Cut: %.1f%% | Cambios cortos: %d | Limitador: %.2fs | ABS Cut max: %.0f%% | FFB Clip: %.1f%%",
+                   "TC Cut: %.1f%% | Early shifts: %d | Limiter: %.2fs | Peak ABS Cut: %.0f%% | FFB Clip: %.1f%%"),
+                math_->tcCutActivePctOfThrottle,
+                math_->earlyShiftCount,
+                math_->revLimiterTimeSec,
+                math_->maxBrakeAbsCutPct,
+                math_->ffbClippingPct);
+          }
+          if (ImPlot::BeginPlot("##ThrottleShiftBrakeCoach", ImVec2(-1.0f, hBump + 42.0f),
                                 ImPlotFlags_NoTitle)) {
+            ImPlot::SetupLegend(ImPlotLocation_North, ImPlotLegendFlags_Horizontal | ImPlotLegendFlags_Outside);
             ImPlot::SetupAxis(ImAxis_X1, distAxisLabel);
-            ImPlot::SetupAxis(ImAxis_Y1, bumpAxisLabel);
+            ImPlot::SetupAxis(ImAxis_Y1, Tr(lang, "Pedal / Cut / Shift (%)", "Pedal / Cut / Shift (%)"));
+            ImPlot::SetupAxis(ImAxis_Y2, "RPM", ImPlotAxisFlags_Opposite);
             ImPlot::SetupAxisLimits(ImAxis_X1, xMin_, xMax_, axisCond);
-            const double bumpLim =
-                (unitSystem_ == UnitSystem::Metric) ? 20.0 : 0.8;
-            ImPlot::SetupAxisLimits(ImAxis_Y1, -bumpLim, bumpLim,
-                                    ImPlotCond_Once);
+            ImPlot::SetupAxisLimits(ImAxis_Y1, 0.0, 108.0, ImPlotCond_Always);
+            ImPlot::SetupAxisLimits(ImAxis_Y2, 1500.0, 8000.0, ImPlotCond_Once);
             ImPlot::SetupAxisLinks(ImAxis_X1, &xMin_, &xMax_);
 
-            const double zeroLine = 0.0;
-        ImPlot::PlotInfLines(Tr(lang, "Umbral 0", "Threshold 0"), &zeroLine, 1,
-                             lineSpec(ImVec4(0.9f, 0.9f, 0.9f, 0.4f), 1.0f, ImPlotInfLinesFlags_Horizontal));
+            ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
+            if (!decTcCutX_.empty()) {
+              ImPlot::PlotShaded(Tr(lang, "Corte TC (%)", "TC Cut (%)"),
+                                 decTcCutX_.data(), decTcCut_.data(),
+                                 static_cast<int>(decTcCutX_.size()), 0.0,
+                                 fillSpec(ImVec4(1.0f, 0.45f, 0.08f, 0.45f)));
+            }
+            if (!decAbsCutX_.empty()) {
+              ImPlot::PlotShaded(Tr(lang, "Corte ABS (%)", "ABS Cut (%)"),
+                                 decAbsCutX_.data(), decAbsCut_.data(),
+                                 static_cast<int>(decAbsCutX_.size()), 0.0,
+                                 fillSpec(ImVec4(1.0f, 0.85f, 0.10f, 0.35f)));
+            }
+            if (!decPedalX_.empty()) {
+              ImPlot::PlotLine(Tr(lang, "Acelerador", "Throttle"),
+                               decPedalX_.data(), decThrottle_.data(),
+                               static_cast<int>(decPedalX_.size()),
+                               lineSpec(ImVec4(0.18f, 0.92f, 0.35f, 0.90f), 1.5f));
+            }
+            if (!decBrakeX_.empty()) {
+              ImPlot::PlotLine(Tr(lang, "Freno", "Brake"),
+                               decBrakeX_.data(), decBrake_.data(),
+                               static_cast<int>(decBrakeX_.size()),
+                               lineSpec(ImVec4(0.95f, 0.25f, 0.25f, 0.90f), 1.5f));
+            }
+            if (!decShiftIndX_.empty()) {
+              ImPlot::PlotLine(Tr(lang, "Indicador Cambio %", "Shift Indicator %"),
+                               decShiftIndX_.data(), decShiftInd_.data(),
+                               static_cast<int>(decShiftIndX_.size()),
+                               lineSpec(ImVec4(0.35f, 0.88f, 1.0f, 0.85f), 1.3f));
+            }
+            if (!earlyShiftX_.empty()) {
+              ImPlot::PlotScatter(Tr(lang, "Cambio Corto", "Early Shift"),
+                                  earlyShiftX_.data(), earlyShiftY_.data(),
+                                  static_cast<int>(earlyShiftX_.size()),
+                                  markerSpec(ImPlotMarker_Down, 6.0f, ImVec4(1.0f, 0.72f, 0.15f, 1.0f)));
+            }
+            if (!lateShiftX_.empty()) {
+              ImPlot::PlotScatter(Tr(lang, "Limitador RPM", "Rev Limiter"),
+                                  lateShiftX_.data(), lateShiftY_.data(),
+                                  static_cast<int>(lateShiftX_.size()),
+                                  markerSpec(ImPlotMarker_Up, 6.0f, ImVec4(1.0f, 0.22f, 0.22f, 1.0f)));
+            }
 
-        if (!decBumpX_.empty()) {
-              ImPlotSpec flSpec =
-                  lineSpec(ImVec4(1.0f, 0.45f, 0.25f, 1.0f), 1.7f);
-              flSpec.FillColor = ImVec4(0.95f, 0.2f, 0.2f, 0.30f);
-              ImPlot::PlotLine("FL Bumpstop", decBumpX_.data(),
-                               decFlBump_.data(),
-                               static_cast<int>(decBumpX_.size()), flSpec);
-              ImPlot::PlotLine(
-                  "FR Bumpstop", decFrBumpX_.data(), decFrBump_.data(),
-                  static_cast<int>(decFrBumpX_.size()),
-                  lineSpec(ImVec4(0.35f, 0.85f, 1.0f, 0.9f), 1.5f));
-        }
+            if (!decRpmX_.empty()) {
+              ImPlot::SetAxes(ImAxis_X1, ImAxis_Y2);
+              ImPlot::PlotLine("RPM", decRpmX_.data(), decRpm_.data(),
+                               static_cast<int>(decRpmX_.size()),
+                               lineSpec(ImVec4(0.82f, 0.45f, 1.0f, 0.95f), 1.6f));
+              const double optRpm = 7300.0;
+              ImPlot::PlotInfLines(Tr(lang, "Cambio Optimo (7300)", "Optimal Shift (7300)"),
+                                   &optRpm, 1,
+                                   lineSpec(ImVec4(0.82f, 0.45f, 1.0f, 0.40f), 1.0f, ImPlotInfLinesFlags_Horizontal));
+            }
 
-        if (ImPlot::IsPlotHovered()) {
+            if (ImPlot::IsPlotHovered()) {
               cursorDistM_ = std::clamp(
                   static_cast<double>(DisplayToDistMeters(
                       static_cast<float>(ImPlot::GetPlotMousePos().x),
                       unitSystem_)),
                   0.0, static_cast<double>(totalLenM));
-        }
-              if (cursorPlotX >= 0.0) {
-                ImPlot::PlotInfLines(
-                    "Cursor", &cursorPlotX, 1,
-                    lineSpec(ImVec4(1.0f, 0.92f, 0.2f, 0.85f), 1.5f));
-              }
-              ImPlot::EndPlot();
-    }
+            }
+            if (cursorPlotX >= 0.0) {
+              ImPlot::SetAxes(ImAxis_X1, ImAxis_Y1);
+              ImPlot::PlotInfLines(
+                  "Cursor", &cursorPlotX, 1,
+                  lineSpec(ImVec4(1.0f, 0.92f, 0.2f, 0.85f), 1.5f));
+            }
+            ImPlot::EndPlot();
+          }
 
     pendingAxisReset_ = false;
     pendingAxisFocus_ = false;

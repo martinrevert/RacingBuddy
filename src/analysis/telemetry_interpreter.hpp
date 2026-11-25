@@ -71,6 +71,29 @@ struct TelemetryAnalysisResult {
     float frontTireTorqueDropoffPct = 0.0f;
     float maxFrontThermalRateCS = 0.0f;
 
+    // Extended 60Hz KPIs surfaced in Trackside Engineer header & AI Dossier
+    bool hasTcCutData = false;
+    float tcCutActivePct = 0.0f;
+    float maxTcCutPct = 0.0f;
+    bool hasShiftData = false;
+    int earlyShiftCount = 0;
+    float revLimiterTimeSec = 0.0f;
+    float meanShiftIndicatorPct = 0.0f;
+    bool hasFfbClippingData = false;
+    float ffbClippingPct = 0.0f;
+    bool hasVertRollPitchData = false;
+    float peakVertAccelG = 1.0f;
+    float peakRollRateDegS = 0.0f;
+    float meanEntryPitchRateDegS = 0.0f;
+    bool hasWindVectorData = false;
+    float meanHeadwindKmh = 0.0f;
+    float maxCrosswindKmh = 0.0f;
+    bool hasEngineHealthData = false;
+    float maxWaterTempC = 0.0f;
+    float maxOilTempC = 0.0f;
+    float draftPctOfLap = 0.0f;
+    float trafficCornerPctOfLap = 0.0f;
+
     std::vector<TelemetryFinding> findings;
 };
 

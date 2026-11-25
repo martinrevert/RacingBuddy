@@ -1,4 +1,5 @@
 #include "ui/ui_controller.hpp"
+#include "cars/car_registry.hpp"
 #include "core/garage61_importer.hpp"
 #include "core/i18n.hpp"
 #include "core/ibt_reader.hpp"
@@ -416,16 +417,18 @@ bool UIController::LoadIbtFromPath(const std::string &pathUtf8) {
   const int recIdx = FindSessionRecordLapIndex();
   if (repo_ && repo_->IsOpen() && recording_.metadata.track.trackId > 0) {
     (void)repo_->UpsertTrack(recording_.metadata.track);
-    if (recIdx >= 0 && recording_.metadata.isToyotaGr86) {
+    if (recIdx >= 0 && !recording_.metadata.carKey.empty()) {
       const auto &recLap = recording_.laps[static_cast<std::size_t>(recIdx)];
-      const auto dbBest = repo_->LoadBestGhostForTrack(recording_.metadata.track.trackId);
+      const auto dbBest = repo_->LoadBestGhostForTrack(
+          recording_.metadata.track.trackId, recording_.metadata.carKey);
       const bool beatsDb = !dbBest.has_value() || !dbBest.value().has_value() ||
                            (recLap.lapTimeSeconds < dbBest.value()->lapTimeSeconds - 0.001f);
       if (beatsDb) {
         const auto samples = GhostManager::BuildGhostSamplesFromLap(recLap);
         if (GhostManager::IsValidGhostSampleSet(recLap.lapTimeSeconds, samples,
                                                 recording_.metadata.track.trackLengthMeters)) {
-          (void)repo_->SaveGhostLap(recLap.trackId, recLap.lapTimeSeconds, true, samples);
+          (void)repo_->SaveGhostLap(recLap.trackId, recLap.lapTimeSeconds, true,
+                                    samples, recording_.metadata.carKey);
         }
       }
     }
@@ -482,16 +485,18 @@ bool UIController::LoadGarage61FromPath(const std::string &pathUtf8) {
   const int recIdx = FindSessionRecordLapIndex();
   if (repo_ && repo_->IsOpen() && recording_.metadata.track.trackId > 0) {
     (void)repo_->UpsertTrack(recording_.metadata.track);
-    if (recIdx >= 0 && recording_.metadata.isToyotaGr86) {
+    if (recIdx >= 0 && !recording_.metadata.carKey.empty()) {
       const auto &recLap = recording_.laps[static_cast<std::size_t>(recIdx)];
-      const auto dbBest = repo_->LoadBestGhostForTrack(recording_.metadata.track.trackId);
+      const auto dbBest = repo_->LoadBestGhostForTrack(
+          recording_.metadata.track.trackId, recording_.metadata.carKey);
       const bool beatsDb = !dbBest.has_value() || !dbBest.value().has_value() ||
                            (recLap.lapTimeSeconds < dbBest.value()->lapTimeSeconds - 0.001f);
       if (beatsDb) {
         const auto samples = GhostManager::BuildGhostSamplesFromLap(recLap);
         if (GhostManager::IsValidGhostSampleSet(recLap.lapTimeSeconds, samples,
                                                 recording_.metadata.track.trackLengthMeters)) {
-          (void)repo_->SaveGhostLap(recLap.trackId, recLap.lapTimeSeconds, true, samples);
+          (void)repo_->SaveGhostLap(recLap.trackId, recLap.lapTimeSeconds, true,
+                                    samples, recording_.metadata.carKey);
         }
       }
     }
@@ -511,7 +516,8 @@ bool UIController::LoadGarage61FromPath(const std::string &pathUtf8) {
 void UIController::ReloadActiveTireCalibration() {
   activeTireCalibration_.reset();
   if (repo_ && repo_->IsOpen()) {
-    const auto res = repo_->LoadTireCalibration(recording_.metadata.track.trackId);
+    const auto res = repo_->LoadTireCalibration(
+        recording_.metadata.track.trackId, recording_.metadata.carKey);
     if (res.has_value() && res.value().has_value()) {
       activeTireCalibration_ = res.value();
     }
@@ -534,13 +540,15 @@ void UIController::SelectLap(int index, bool persistStint) {
   ReloadActiveTireCalibration();
   selectedLapIdx_ = index;
   const auto &lap = recording_.laps[static_cast<std::size_t>(index)];
-  currentMath_ = ComputeMathChannels(lap, recording_.metadata.setup);
+  const auto &carSpec = CarRegistry::ResolveByCarId(recording_.metadata.carId).Spec();
+  currentMath_ = ComputeMathChannels(lap, recording_.metadata.setup, &carSpec);
   currentAnalysis_ = AnalyzeLapTelemetry(
       lap, currentMath_, recording_.metadata.setup, &ghostManager_);
   currentCorners_ = SegmentLapCorners(lap, currentMath_, &ghostManager_);
   historicalTrackRecordSec_ = 0.0f;
   if (repo_ && repo_->IsOpen() && recording_.metadata.track.trackId > 0) {
-    const auto dbBest = repo_->LoadBestGhostForTrack(recording_.metadata.track.trackId);
+    const auto dbBest = repo_->LoadBestGhostForTrack(
+        recording_.metadata.track.trackId, recording_.metadata.carKey);
     if (dbBest.has_value() && dbBest.value().has_value()) {
       historicalTrackRecordSec_ = dbBest.value()->lapTimeSeconds;
     }
@@ -549,13 +557,14 @@ void UIController::SelectLap(int index, bool persistStint) {
       (activeTireCalibration_.has_value() && activeTireCalibration_->isCalibrated)
           ? &(*activeTireCalibration_)
           : nullptr;
-  currentSetupReport_ = DiagnoseGr86Setup(
+  currentSetupReport_ = DiagnoseVehicleSetup(
       recording_, &currentAnalysis_, selectedLapIdx_, settings_.unitSystem,
       calPtr);
   empiricalLabView_.InvalidateStintCache();
   if (persistStint && repo_ && repo_->IsOpen() && currentSetupReport_.validForSetupWork) {
     StoredSetupStint stintRow{};
     stintRow.trackId = recording_.metadata.track.trackId;
+    stintRow.carKey = recording_.metadata.carKey;
     stintRow.stintType = (currentSetupReport_.stint.classification ==
                           StintClassification::RaceStint)
                              ? "RACE_STINT"

@@ -13,6 +13,7 @@ namespace rb {
 // trackId == 0 represents the global Toyota GR86 tire build calibration;
 // trackId > 0 represents an optional track-specific override stored in SQLite.
 struct TireCalibrationProfile {
+    std::string carKey = "toyota_gr86";
     int64_t trackId = 0;
     float targetHotPsiFront = gr86::kTargetHotTirePressurePsi;
     float targetHotPsiRear = gr86::kTargetHotTirePressurePsi;

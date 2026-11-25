@@ -118,9 +118,10 @@ struct MathChannelsData {
     std::array<DamperHistogramCorner, 4> damperHistograms{};
 };
 
-// Computes derived engineering math channels from a single lap and GR86 setup parameters.
+// Computes derived engineering math channels from a single lap and vehicle setup/profile parameters.
 [[nodiscard]] MathChannelsData ComputeMathChannels(const LapTelemetryData& lap,
-                                                   const gr86::GarageSetup& setup);
+                                                   const GarageSetup& setup,
+                                                   const CarProfileSpec* carSpec = nullptr);
 
 // Computes theoretical max G envelope radius from observed lap peaks (with safe floor).
 [[nodiscard]] float EstimateFrictionCircleRadiusG(const LapTelemetryData& lap) noexcept;

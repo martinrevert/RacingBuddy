@@ -170,6 +170,20 @@ struct SetupDiagnosticReport {
   std::string recommendationsJson;
 };
 
+// Car-agnostic entry point: dispatches to the active car module in CarRegistry.
+[[nodiscard]] SetupDiagnosticReport
+DiagnoseVehicleSetup(const TelemetryRecording &recording,
+                     const TelemetryAnalysisResult *lapAnalysis = nullptr,
+                     int selectedLapIndex = -1,
+                     UnitSystem unitSystem = UnitSystem::Metric,
+                     const TireCalibrationProfile *calibration = nullptr);
+
+// Car-agnostic proposal validator: dispatches to the active car module in CarRegistry.
+[[nodiscard]] Result<void>
+ValidateVehicleSetupProposal(const SetupChangeProposal &proposal,
+                             const GarageSetup &resultingSetup,
+                             CarId carId = CarId::ToyotaGr86);
+
 // Evaluates telemetry stint metrics against the 9-scenario Toyota GR86
 // deterministic setup matrix.
 [[nodiscard]] SetupDiagnosticReport
@@ -179,16 +193,9 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                   UnitSystem unitSystem = UnitSystem::Metric,
                   const TireCalibrationProfile *calibration = nullptr);
 
-                                                      // Validates a single
-                                                      // setup proposal against
-                                                      // immutable Toyota GR86
-                                                      // mechanical limits
-                                                      // (Guardrail #2).
-                                                      [[nodiscard]] Result<void>
-                                                      ValidateGr86SetupProposal(
-                                                          const SetupChangeProposal
-                                                              &proposal,
-                                                          const gr86::GarageSetup
-                                                              &resultingSetup);
+// Validates a single setup proposal against immutable Toyota GR86 mechanical limits.
+[[nodiscard]] Result<void>
+ValidateGr86SetupProposal(const SetupChangeProposal &proposal,
+                          const gr86::GarageSetup &resultingSetup);
 
-                                                      } // namespace rb
+} // namespace rb

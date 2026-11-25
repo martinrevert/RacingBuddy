@@ -1,5 +1,6 @@
 #include "analysis/setup_diagnostics.hpp"
 #include "analysis/empirical_lab.hpp"
+#include "cars/car_registry.hpp"
 #include "core/i18n.hpp"
 
 #include <algorithm>
@@ -955,6 +956,24 @@ SerializeProposalsJson(const std::vector<SetupChangeProposal> &proposals) {
 }
 
 } // namespace
+
+SetupDiagnosticReport
+DiagnoseVehicleSetup(const TelemetryRecording &recording,
+                     const TelemetryAnalysisResult *lapAnalysis,
+                     int selectedLapIndex,
+                     UnitSystem unitSystem,
+                     const TireCalibrationProfile *calibration) {
+  return CarRegistry::ResolveByCarId(recording.metadata.carId)
+      .DiagnoseSetup(recording, lapAnalysis, selectedLapIndex, unitSystem, calibration);
+}
+
+Result<void>
+ValidateVehicleSetupProposal(const SetupChangeProposal &proposal,
+                             const GarageSetup &resultingSetup,
+                             CarId carId) {
+  return CarRegistry::ResolveByCarId(carId)
+      .ValidateSetupProposal(proposal, resultingSetup);
+}
 
 Result<void>
 ValidateGr86SetupProposal(const SetupChangeProposal &proposal,

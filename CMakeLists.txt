@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-set(RACINGBUDDY_DEFAULT_VERSION "0.4.0") # x-release-please-version
+set(RACINGBUDDY_DEFAULT_VERSION "0.5.0") # x-release-please-version
 if(DEFINED RACINGBUDDY_VERSION AND NOT "${RACINGBUDDY_VERSION}" STREQUAL "")
     set(RACINGBUDDY_PROJECT_VERSION "${RACINGBUDDY_VERSION}")
 else()
@@ -203,6 +203,10 @@ add_library(racingbuddy_core STATIC
     src/core/logger.cpp
     src/core/input_bindings.cpp
     src/core/input_manager.cpp
+    src/cars/car_registry.cpp
+    src/cars/toyota_gr86/gr86_guardrail.cpp
+    src/cars/toyota_gr86/gr86_profile.cpp
+    src/cars/generic_car/generic_profile.cpp
     src/core/session_info_parser.cpp
     src/core/ibt_reader.cpp
     src/core/garage61_importer.cpp
@@ -316,6 +320,7 @@ if(RACINGBUDDY_BUILD_TESTS)
         tests/test_hud_layout.cpp
         tests/test_input_bindings.cpp
         tests/test_logger.cpp
+        tests/test_car_registry_and_multicar.cpp
     )
 
     target_compile_definitions(racingbuddy_tests PRIVATE

@@ -1,4 +1,5 @@
 #include "ai/llm_advisor.hpp"
+#include "cars/car_registry.hpp"
 #include "core/logger.hpp"
 #include "core/session_info_parser.hpp"
 
@@ -392,9 +393,13 @@ struct QueryTopics {
 }
 
 [[nodiscard]] std::string BuildEngineeringPrompt(const AiQueryRequest& req) {
+    const ICarModule& carMod = CarRegistry::ResolveByCarId(req.recording.metadata.carId);
+    const std::string carDisplay = !req.recording.metadata.carScreenName.empty()
+                                       ? req.recording.metadata.carScreenName
+                                       : std::string(carMod.Spec().displayName);
     std::ostringstream ss;
     if (IsEnglish(req.language)) {
-        ss << "You are a Senior Race Engineer for Toyota GR86 Cup in iRacing (RacingBuddy).\n"
+        ss << "You are a Senior Race Engineer for " << carDisplay << " in iRacing (RacingBuddy).\n"
            << "CONVERSATION & ANSWERING RULES (HIGHEST PRIORITY):\n"
            << "- FIRST and FOREMOST, answer the driver's exact question naturally, directly, and conversationally in 'summary', grounded in the exact numbers from the telemetry dossier below.\n"
            << "- Do NOT dump a mechanical Level-1 summary or unrelated setup checklist when the driver asks a specific question (e.g., lap record, braking check, suspension check, corner analysis, tire wear).\n"
@@ -406,17 +411,11 @@ struct QueryTopics {
         if (req.isVoiceRadio) {
             ss << "- PIT-RADIO VOICE MODE: Keep 'summary' to 2-3 natural, direct spoken sentences (under ~300 characters) suitable for live audio playback. Avoid lists or dense formatting.\n";
         }
-        ss << "\nIMMUTABLE GR86 MECHANICAL RULES (OFFICIAL MANUAL V2):\n"
-           << "- Brake Bias is locked at 50.0% (FORBIDDEN to suggest changing brake balance).\n"
-           << "- Bump Rubber applies to the FRONT axle only. Rear Camber is not adjustable. Rear Toe-out (< 0 mm) is forbidden.\n"
-           << "- Rear Wing only accepts 5, 10, or 15 deg. Front ARB: Stiff 1-3, Soft 1-3, or Disconnected. Rear ARB: Soft 1-2 or Disconnected.\n"
-           << "- Ride Height & Spring Perch Offset limits (Front & Rear): minimum legal static Ride Height is 111.0 mm (4.37 in) Front and 114.0 mm (4.49 in) Rear; mechanical Spring Perch Offset bounds are 70-125 mm Front and 65-125 mm Rear (decreasing perch offset raises ride height; increasing lowers it). Adding negative Front Camber lowers static Front Ride Height (~0.7 mm per -0.2 deg): NEVER recommend more negative Front Camber without checking that Front Ride Height stays >= 111.0 mm (pair a lower Front Spring Perch Offset L+R if headroom exists, or do not recommend more camber if perch is near 70 mm).\n"
-           << "- Official GR86 damper convention: LOWER Front/Rear Rebound (- clicks) = more resistant to extension; HIGHER (+ clicks) = less resistant to extension. HIGHER Rear Bump (+ clicks) = stronger corner-exit traction.\n"
-           << "- Empirical iRacing tire rules: NEVER assume an arbitrary fixed target (such as 207 kPa / 30 psi). Use the calibrated .ibt sweep target if active; otherwise optimize for a flat OMI/IMO crown (T_M ~= (T_O+T_I)/2) and warmer inner edge with T_I - T_O <= 7 C, never below 172 kPa (25.0 psi) cold.\n"
-           << "- Respond in clear ENGLISH for all human-readable text ('summary', 'driver_advice', 'engineering_reasoning'), keeping canonical GR86 component names in 'component'.\n"
+        ss << carMod.BuildAiMechanicalRulesPrompt(req.language)
+           << "- Respond in clear ENGLISH for all human-readable text ('summary', 'driver_advice', 'engineering_reasoning'), keeping canonical component names in 'component'.\n"
            << "- Reply ONLY with a single valid JSON object (no markdown fences, max 6 proposals): "
            << "{\"summary\":\"direct natural answer to the driver's question\",\"driver_advice\":\"optional concise technique advice or empty string\","
-           << "\"proposals\":[{\"component\":\"exact GR86 component name\",\"current_val\":\"current value\","
+           << "\"proposals\":[{\"component\":\"exact vehicle component name\",\"current_val\":\"current value\","
            << "\"proposed_val\":\"proposed value\",\"engineering_reasoning\":\"brief reasoning\"}]}.\n\n"
            << "DRIVER QUESTION: " << req.userQuestion << "\n\n";
         if (!req.conversationHistory.empty()) {
@@ -430,7 +429,7 @@ struct QueryTopics {
         return ss.str();
     }
 
-    ss << "Eres un Ingeniero de Pista Senior de Toyota GR86 Cup en iRacing (RacingBuddy).\n"
+    ss << "Eres un Ingeniero de Pista Senior de " << carDisplay << " en iRacing (RacingBuddy).\n"
        << "REGLAS DE CONVERSACION Y RESPUESTA (MAXIMA PRIORIDAD):\n"
        << "- ANTE TODO, responde de forma directa, natural y conversacional a la pregunta exacta del piloto en 'summary', apoyandote en los numeros reales del dossier de telemetria.\n"
        << "- NO repitas mecanicamente el resumen determinista Nivel 1 ni vuelques una lista generica de setup si el piloto hizo una pregunta puntual (ej. record de vuelta, revision de frenada, revision de suspension, analisis de una curva o desgaste).\n"
@@ -442,17 +441,11 @@ struct QueryTopics {
     if (req.isVoiceRadio) {
         ss << "- MODO RADIO POR VOZ (PTT): Responde en 'summary' en 2 o 3 frases naturales, claras y directas para escuchar por radio (maximo ~300 caracteres). Sin listas ni formato denso.\n";
     }
-    ss << "\nREGLAS MECANICAS INMUTABLES DEL GR86 (MANUAL OFICIAL V2):\n"
-       << "- Brake Bias bloqueado en 50.0% (PROHIBIDO sugerir cambiar reparto de frenos).\n"
-       << "- Bump Rubber solo en eje delantero. Rear Camber no es ajustable. Prohibido Rear Toe-out (< 0 mm).\n"
-       << "- Rear Wing solo 5, 10 o 15 deg. Front ARB: Stiff 1-3, Soft 1-3 o Disconnected. Rear ARB: Soft 1-2 o Disconnected.\n"
-       << "- Limites de Altura y Spring Perch Offset (Delantero y Trasero): la altura estatica minima legal en iRacing es 111.0 mm (4.37 in) delante y 114.0 mm (4.49 in) detras; rango mecanico de Spring Perch Offset: 70-125 mm delante y 65-125 mm detras (bajar perch offset sube la altura; subirlo la baja). Sumar caida negativa delantera baja la altura delantera (~0.7 mm por cada -0.2 deg): NUNCA recomiendes mas Front Camber negativo sin comprobar que la altura delantera quede >= 111.0 mm (acompana con menor Front Spring Perch Offset L+R si hay margen, o no recomiendes mas caida si el perch ya esta cerca de 70 mm).\n"
-       << "- Convencion oficial GR86 de amortiguadores: Front/Rear Rebound MAS BAJO (- clics) = mas resistente a expandirse; MAS ALTO (+ clics) = menos resistente a expandirse. Rear Bump MAS ALTO (+ clics) = mayor traccion al acelerar.\n"
-       << "- Reglas termicas empiricas iRacing: NO asumas una presion fija arbitraria (como 207 kPa / 30 psi). Usa la meta calibrada por barrido .ibt si existe; si no, optimiza por corona plana OMI/IMO (T_M ~= (T_O+T_I)/2) e Interior mas caliente con T_I - T_O <= 7 C, nunca por debajo de 172 kPa (25.0 psi) en frio.\n"
+    ss << carMod.BuildAiMechanicalRulesPrompt(req.language)
        << "- Responde en ESPAÑOL para todos los textos legibles ('summary', 'driver_advice', 'engineering_reasoning'), manteniendo los nombres canonicos del componente en 'component'.\n"
        << "- Responde UNICAMENTE con un objeto JSON valido (sin markdown, maximo 6 propuestas): "
        << "{\"summary\":\"respuesta directa y natural a la consulta del piloto\",\"driver_advice\":\"consejo tecnico breve opcional o cadena vacia\","
-       << "\"proposals\":[{\"component\":\"nombre exacto del componente GR86\",\"current_val\":\"valor actual\","
+       << "\"proposals\":[{\"component\":\"nombre exacto del componente del vehiculo\",\"current_val\":\"valor actual\","
        << "\"proposed_val\":\"valor propuesto\",\"engineering_reasoning\":\"razonamiento breve\"}]}.\n\n"
        << "CONSULTA DEL PILOTO: " << req.userQuestion << "\n\n";
     if (!req.conversationHistory.empty()) {
@@ -1332,9 +1325,10 @@ AiQueryResult LlmAdvisor::ExecuteQuerySync(const AiQueryRequest& request) {
         }
 
         const auto& env = envRes.value();
-        auto validated = ParseAndValidateAiSetupJson(env.content, lang);
+        const CarId activeCarId = request.recording.metadata.carId;
+        auto validated = ParseAndValidateAiSetupJson(env.content, lang, activeCarId);
         if (!validated && !env.thinking.empty()) {
-            validated = ParseAndValidateAiSetupJson(env.thinking, lang);
+            validated = ParseAndValidateAiSetupJson(env.thinking, lang, activeCarId);
         }
         if (!validated) {
             RB_LOG_ERROR("Ollama JSON validation failed (model='{}', done_reason='{}', content_len={}, thinking_len={}, snippet='{}')",
@@ -1386,7 +1380,7 @@ AiQueryResult LlmAdvisor::ExecuteQuerySync(const AiQueryRequest& request) {
             return BuildDeterministicFallback(
                 request, Tr(lang, "Respuesta Claude malformada -> Fallback Nivel 1", "Malformed Claude response -> Level-1 Fallback"));
         }
-        auto validated = ParseAndValidateAiSetupJson(contentRes.value(), lang);
+        auto validated = ParseAndValidateAiSetupJson(contentRes.value(), lang, request.recording.metadata.carId);
         if (!validated) {
             return BuildDeterministicFallback(
                 request, Tr(lang, "JSON de Claude invalido -> Fallback Nivel 1", "Invalid Claude JSON -> Level-1 Fallback"));
@@ -1442,7 +1436,7 @@ AiQueryResult LlmAdvisor::ExecuteQuerySync(const AiQueryRequest& request) {
                 IsEnglish(lang) ? (std::string("Malformed ") + provLabel + " response -> Level-1 Fallback")
                                 : (std::string("Respuesta ") + provLabel + " malformada -> Fallback Nivel 1"));
         }
-        auto validated = ParseAndValidateAiSetupJson(contentRes.value(), lang);
+        auto validated = ParseAndValidateAiSetupJson(contentRes.value(), lang, request.recording.metadata.carId);
         if (!validated) {
             return BuildDeterministicFallback(
                 request,
@@ -1492,7 +1486,7 @@ AiQueryResult LlmAdvisor::ExecuteQuerySync(const AiQueryRequest& request) {
             request, Tr(lang, "Respuesta Gemini malformada -> Fallback Nivel 1", "Malformed Gemini response -> Level-1 Fallback"));
     }
 
-    auto validated = ParseAndValidateAiSetupJson(contentRes.value(), lang);
+    auto validated = ParseAndValidateAiSetupJson(contentRes.value(), lang, request.recording.metadata.carId);
     if (!validated) {
         return BuildDeterministicFallback(
             request, Tr(lang, "JSON de Gemini invalido -> Fallback Nivel 1", "Invalid Gemini JSON -> Level-1 Fallback"));

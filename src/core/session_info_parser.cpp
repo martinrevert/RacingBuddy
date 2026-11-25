@@ -1,4 +1,5 @@
 #include "core/session_info_parser.hpp"
+#include "cars/car_registry.hpp"
 
 #include <yaml-cpp/yaml.h>
 
@@ -312,10 +313,10 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
             }
         }
 
-        const std::string carPathLower = ToLowerAscii(meta.carPath);
-        const std::string carNameLower = ToLowerAscii(meta.carScreenName);
-        meta.isToyotaGr86 = (carPathLower.find("gr86") != std::string::npos) ||
-                            (carNameLower.find("gr86") != std::string::npos);
+        const ICarModule& carModule = CarRegistry::DetectFromMetadata(meta.carPath, meta.carScreenName);
+        meta.carId = carModule.Spec().id;
+        meta.carKey = std::string(carModule.Spec().carKey);
+        meta.isToyotaGr86 = (meta.carId == CarId::ToyotaGr86);
 
         if (const YAML::Node carSetup = root["CarSetup"]; carSetup && carSetup.IsMap()) {
             YAML::Emitter emitter;
@@ -443,8 +444,8 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                 }
             }
 
-            // Immutable physical constraint for Toyota GR86 in iRacing
-            meta.setup.brakeBiasPct = gr86::kLockedBrakeBiasPct;
+            // Enforce vehicle-specific mechanical invariants via the active car module
+            carModule.EnforceInvariantsOnSetup(meta.setup);
         }
 
         return meta;

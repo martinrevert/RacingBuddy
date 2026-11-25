@@ -1,4 +1,5 @@
 #include "analysis/math_channels.hpp"
+#include "cars/car_registry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,8 +9,6 @@ namespace {
 
 constexpr float kDegToRad = 0.0174532925f;
 constexpr float kRadToDeg = 57.2957795f;
-constexpr float kSteeringRatio =
-    13.0f; // Approximate Toyota GR86 steering rack ratio
 
 void ComputeCornerHistogram(const std::vector<float> &velMmS,
                             DamperHistogramCorner &out) {
@@ -78,7 +77,13 @@ void ComputeCornerHistogram(const std::vector<float> &velMmS,
 } // namespace
 
 MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
-                                     const gr86::GarageSetup &setup) {
+                                     const GarageSetup &setup,
+                                     const CarProfileSpec *carSpec) {
+  const CarProfileSpec &spec =
+      (carSpec != nullptr) ? *carSpec : CarRegistry::DefaultModule().Spec();
+  const float wheelbaseM = (spec.wheelbaseMeters > 0.5f) ? spec.wheelbaseMeters : gr86::kWheelbaseMeters;
+  const float steerRatio = (spec.steeringRatio > 1.0f) ? spec.steeringRatio : gr86::kSteeringRatio;
+  const float revLimiterRpm = (spec.revLimiterRpm > 1000.0f) ? spec.revLimiterRpm : gr86::kRevLimiterRpm;
   MathChannelsData out{};
   const std::size_t n = lap.size();
   if (n == 0)
@@ -239,11 +244,11 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
         FiniteOr(i < lap.throttlePct.size() ? lap.throttlePct[i] : 0.0f);
     const float steerWheelDeg =
         FiniteOr(i < lap.steerAngleDeg.size() ? lap.steerAngleDeg[i] : 0.0f);
-    const float steerRoadRad = steerWheelDeg * kDegToRad / gr86::kSteeringRatio;
+    const float steerRoadRad = steerWheelDeg * kDegToRad / steerRatio;
 
     // Legacy front slip angle estimate preserved for existing telemetry views &
     // tests
-    const float lf = gr86::kWheelbaseMeters * 0.47f;
+    const float lf = wheelbaseM * 0.47f;
     const float velAngleRad = std::atan2(vy + lf * yaw, vx);
     const float slipRad = steerRoadRad - velAngleRad;
     out.slipAngleDeg[i] = std::isfinite(slipRad) ? (slipRad * kRadToDeg) : 0.0f;
@@ -264,11 +269,11 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
                                ? (yaw >= 0.0f ? 1.0f : -1.0f)
                                : (latG >= 0.0f ? 1.0f : -1.0f);
     const float ackermannDeg =
-        std::atan(SafeDivide(gr86::kWheelbaseMeters * std::fabs(yaw), speedMs,
+        std::atan(SafeDivide(wheelbaseM * std::fabs(yaw), speedMs,
                              0.0f)) *
         kRadToDeg;
     const float signedRoadSteerDeg =
-        (steerWheelDeg * turnSign) / gr86::kSteeringRatio;
+        (steerWheelDeg * turnSign) / steerRatio;
     const float usGradDeg = (speedMs > 5.0f && absLatG > 0.25f)
                                 ? (signedRoadSteerDeg - ackermannDeg)
                                 : 0.0f;
@@ -576,9 +581,9 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
       const float curInd = hasShiftInd ? FiniteOr(lap.shiftIndicatorPct[i], 0.0f)
                                        : std::clamp((curRpm - 5500.0f) / 1900.0f * 100.0f, 0.0f, 100.0f);
       const float thr = (i < lap.throttlePct.size()) ? FiniteOr(lap.throttlePct[i], 0.0f) : 0.0f;
-      // Count genuine rev-limiter bounce from actual GR86 RPM (>= 7420 RPM), NOT ShiftIndicatorPct=100%
-      // (iRacing sets ShiftIndicatorPct=1.0 when the normal shift light turns on ~7050 RPM).
-      if (thr > 50.0f && curRpm >= 7420.0f) {
+      // Count genuine rev-limiter bounce from the active car profile's rev-limiter RPM, NOT ShiftIndicatorPct=100%
+      // (iRacing sets ShiftIndicatorPct=1.0 when the normal shift light turns on before redline).
+      if (thr > 50.0f && curRpm >= revLimiterRpm) {
         limiterSec += dt;
       }
       const int prevG = static_cast<int>(std::lround(lap.gear[i - 1]));
@@ -597,10 +602,10 @@ MathChannelsData ComputeMathChannels(const LapTelemetryData &lap,
         upshiftIndSum += static_cast<double>(peakInd);
         ++upshiftCnt;
         uint8_t quality = 0;
-        if (peakInd < 85.0f && peakRpm < 7000.0f) {
+        if (peakInd < 85.0f && peakRpm < (revLimiterRpm - 420.0f)) {
           ++out.earlyShiftCount;
           quality = 1;
-        } else if (peakRpm >= 7420.0f) {
+        } else if (peakRpm >= revLimiterRpm) {
           ++out.lateRevLimiterCount;
           quality = 2;
         }

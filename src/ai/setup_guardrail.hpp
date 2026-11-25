@@ -17,12 +17,15 @@ struct AiValidatedResponse {
     std::vector<std::string> rejectedProposals;
 };
 
-// Parses LLM JSON output with simdjson and filters every setup proposal against GR86 physical limits.
+// Parses LLM JSON output with simdjson and filters every setup proposal against the active car's physical limits.
 [[nodiscard]] Result<AiValidatedResponse> ParseAndValidateAiSetupJson(
     std::string_view jsonText,
-    AppLanguage lang = GetActiveLanguage());
+    AppLanguage lang = GetActiveLanguage(),
+    CarId carId = CarId::ToyotaGr86);
 
-// Validates a single JSON-derived proposal against the closed Toyota GR86 catalog and ranges.
-[[nodiscard]] Result<void> ValidateAiProposalItem(const SetupChangeProposal& proposal);
+// Validates a single JSON-derived proposal against the active car module's catalog and ranges.
+[[nodiscard]] Result<void> ValidateAiProposalItem(
+    const SetupChangeProposal& proposal,
+    CarId carId = CarId::ToyotaGr86);
 
 } // namespace rb::ai

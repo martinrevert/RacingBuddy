@@ -61,6 +61,19 @@ inline constexpr std::array<float, 4> kRearSpringRatesNmm{53.0f, 61.0f, 70.0f,
 inline constexpr int8_t kMinDamperClicks = 1;
 inline constexpr int8_t kMaxDamperClicks = 30;
 
+// iRacing Toyota GR86 Cup minimum legal static ride heights & mechanical
+// spring perch offset bounds (Front & Rear).
+// Note: Decreasing Spring Perch Offset (- mm) increases preload -> RAISES ride height.
+//       Increasing Spring Perch Offset (+ mm) decreases preload -> LOWERS ride height.
+//       Adding negative Front Camber (-0.2 deg) lowers static Front Ride Height by ~0.7 mm.
+inline constexpr float kMinFrontRideHeightMm = 111.0f;            // ~4.370 in tech floor
+inline constexpr float kMinRearRideHeightMm = 114.0f;             // ~4.488 in tech floor
+inline constexpr float kMinFrontPerchOffsetMm = 70.0f;            // max front ride height mechanical limit
+inline constexpr float kMaxFrontPerchOffsetMm = 125.0f;           // min front ride height mechanical limit
+inline constexpr float kMinRearPerchOffsetMm = 65.0f;             // max rear ride height mechanical limit
+inline constexpr float kMaxRearPerchOffsetMm = 125.0f;            // min rear ride height mechanical limit
+inline constexpr float kFrontCamberRideHeightDropMmPerDeg = 3.5f; // ~0.7 mm drop per -0.2 deg camber
+
 [[nodiscard]] inline float
 StepDiscreteSpringRateNmm(float currentNmm, const std::array<float, 4> &ladder,
                           int stepDir) noexcept {
@@ -138,6 +151,7 @@ struct GarageSetup {
   // LF/RF/LR/RR)
   std::array<float, 4> cornerWeightLbs{816.0f, 778.0f, 721.0f, 681.0f};
   std::array<float, 4> rideHeightMm{112.85f, 112.83f, 115.72f, 115.72f};
+  std::array<float, 4> fenderHeightMm{590.55f, 590.04f, 603.25f, 603.25f};
   std::array<float, 4> cornerSpringPerchOffsetMm{87.50f, 92.00f, 73.00f,
                                                  78.51f};
 

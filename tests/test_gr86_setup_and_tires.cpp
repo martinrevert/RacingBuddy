@@ -397,6 +397,82 @@ TEST_CASE("GR86 physical guardrail validator rejects illegal mechanical "
   auto badWing = validSetup;
   badWing.rearWingAngle = static_cast<rb::gr86::RearWingAngle>(12);
   REQUIRE_FALSE(rb::ValidateGr86SetupProposal(validProp, badWing).has_value());
+
+  // 6. Out-of-bounds Front & Rear Spring Perch Offset and illegal Ride Heights forbidden
+  auto badFrontPerch = validSetup;
+  badFrontPerch.frontSpringPerchOffsetMm = 68.0f;
+  REQUIRE_FALSE(rb::ValidateGr86SetupProposal(validProp, badFrontPerch).has_value());
+
+  auto badRearPerch = validSetup;
+  badRearPerch.rearSpringPerchOffsetMm = 128.0f;
+  REQUIRE_FALSE(rb::ValidateGr86SetupProposal(validProp, badRearPerch).has_value());
+
+  auto badFrontRh = validSetup;
+  badFrontRh.rideHeightMm[0] = 110.2f;
+  REQUIRE_FALSE(rb::ValidateGr86SetupProposal(validProp, badFrontRh).has_value());
+
+  auto badRearRh = validSetup;
+  badRearRh.rideHeightMm[2] = 113.2f;
+  REQUIRE_FALSE(rb::ValidateGr86SetupProposal(validProp, badRearRh).has_value());
+}
+
+TEST_CASE("GR86 Front Camber and Front/Rear Spring Perch Offset ride-height limits are enforced",
+          "[phase3][guardrail][setup]") {
+  // Helper: hot outside front shoulder (T_I - T_O = 0.0 C < 1.5 C) that wants -0.2 deg Front Camber
+  auto makeHotOutsideFrontLap = []() {
+    auto lap = MakeSyntheticHandlingLap(1, 96.0f, 95.0f, 50.0f, 0.0f,
+                                        32.0f, 0.28f, 0.90f, 0.05f, 0.0f);
+    lap.endTireTempOmiC = {{{82.0f, 82.0f, 82.0f}, {82.0f, 82.0f, 82.0f},
+                            {74.0f, 75.0f, 76.0f}, {74.0f, 75.0f, 76.0f}}};
+    lap.endTirePressurePsi = {29.5f, 29.5f, 29.0f, 29.0f};
+    return lap;
+  };
+
+  // A. Near-floor Front Ride Height (111.5 mm) + perch headroom (88 mm) ->
+  //    must automatically pair a compensating Front Spring Perch Offset reduction BEFORE Front Camber
+  {
+    rb::gr86::GarageSetup setup{};
+    setup.frontCamberDeg = -4.0f;
+    setup.rideHeightMm = {111.5f, 111.5f, 115.8f, 115.8f};
+    setup.frontSpringPerchOffsetMm = 88.0f;
+    setup.cornerSpringPerchOffsetMm = {88.0f, 90.0f, 74.0f, 76.0f};
+    const auto rep = rb::DiagnoseGr86Setup(
+        MakeStintRecordingFromTemplate(makeHotOutsideFrontLap(), setup));
+    REQUIRE(HasComponent(rep, "Front Camber"));
+    REQUIRE(HasComponent(rep, "Front Spring Perch Offset"));
+    REQUIRE(rep.proposedSetup.frontCamberDeg == Catch::Approx(-4.2f).margin(0.01f));
+    REQUIRE(rep.proposedSetup.frontSpringPerchOffsetMm <= 86.5f);
+  }
+
+  // B. Near-floor Front Ride Height (111.5 mm) + perch already at minimum bound (70.5 mm) ->
+  //    must BLOCK the -0.2 deg Front Camber proposal and emit a warning
+  {
+    rb::gr86::GarageSetup setup{};
+    setup.frontCamberDeg = -4.0f;
+    setup.rideHeightMm = {111.5f, 111.5f, 115.8f, 115.8f};
+    setup.frontSpringPerchOffsetMm = 70.5f;
+    setup.cornerSpringPerchOffsetMm = {70.5f, 71.0f, 74.0f, 76.0f};
+    const auto rep = rb::DiagnoseGr86Setup(
+        MakeStintRecordingFromTemplate(makeHotOutsideFrontLap(), setup));
+    REQUIRE_FALSE(HasComponent(rep, "Front Camber"));
+    REQUIRE(rep.proposedSetup.frontCamberDeg == Catch::Approx(-4.0f).margin(0.01f));
+    REQUIRE_FALSE(rep.warnings.empty());
+  }
+
+  // C. Near-floor Rear Ride Height (114.4 mm) + Entry Oversteer ->
+  //    must BLOCK lowering rear (+1.0 mm Rear Spring Perch Offset) and emit a warning
+  {
+    rb::gr86::GarageSetup setup{};
+    setup.rideHeightMm = {113.0f, 113.0f, 114.4f, 114.4f};
+    setup.rearSpringPerchOffsetMm = 78.0f;
+    setup.cornerSpringPerchOffsetMm = {88.0f, 90.0f, 78.0f, 80.0f};
+    const auto lap = MakeSyntheticHandlingLap(1, 96.0f, 95.0f, 0.0f, 70.0f,
+                                              22.0f, 0.60f, 0.90f, -0.80f, 0.0f);
+    const auto rep = rb::DiagnoseGr86Setup(MakeStintRecordingFromTemplate(lap, setup));
+    REQUIRE_FALSE(HasComponent(rep, "Rear Spring Perch Offset"));
+    REQUIRE(rep.proposedSetup.rearSpringPerchOffsetMm == Catch::Approx(78.0f).margin(0.01f));
+    REQUIRE_FALSE(rep.warnings.empty());
+  }
 }
 
 TEST_CASE("Single-lap or incident IBT telemetry still computes deterministic "
@@ -569,14 +645,23 @@ CarSetup:
       AbsSetting: 1 (ABS)
       TcSetting: 0 (TC)
     LeftFront:
+      CornerWeight: 816 lbs
+      RideHeight: 4.443 in
+      FenderHeight: 23.25 in
       SpringRate: 78 N/mm
       BumpStiffness: +6 clicks
       ReboundStiffness: +22 clicks
       Camber: -4.0 deg
       SpringPerchOffset: 116.0 mm
     RightFront:
+      CornerWeight: 778 lbs
+      RideHeight: 4.442 in
+      FenderHeight: 23.23 in
       SpringPerchOffset: 120.0 mm
     LeftRear:
+      CornerWeight: 721 lbs
+      RideHeight: 115.7 mm
+      FenderHeight: 603.3 mm
       SpringRate: 98 N/mm
       BumpStiffness: +5 clicks
       ReboundStiffness: +28 clicks

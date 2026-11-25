@@ -376,6 +376,7 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                     ParseTireCornerNode(lf, 0, meta.setup);
                     if (lf["CornerWeight"]) meta.setup.cornerWeightLbs[0] = parseWeightLbs(lf["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[0]);
                     if (lf["RideHeight"]) meta.setup.rideHeightMm[0] = ParseDistanceMm(lf["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[0]);
+                    if (lf["FenderHeight"]) meta.setup.fenderHeightMm[0] = ParseDistanceMm(lf["FenderHeight"].as<std::string>(), meta.setup.fenderHeightMm[0]);
                     if (lf["Camber"]) meta.setup.frontCamberDeg = ParseLeadingFloat(lf["Camber"].as<std::string>(), -3.2f);
                     if (lf["ToeIn"]) meta.setup.frontToeInMm = ParseDistanceMm(lf["ToeIn"].as<std::string>(), meta.setup.frontToeInMm);
                     if (lf["SpringPerchOffset"]) {
@@ -397,12 +398,14 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                     ParseTireCornerNode(rf, 1, meta.setup);
                     if (rf["CornerWeight"]) meta.setup.cornerWeightLbs[1] = parseWeightLbs(rf["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[1]);
                     if (rf["RideHeight"]) meta.setup.rideHeightMm[1] = ParseDistanceMm(rf["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[1]);
+                    if (rf["FenderHeight"]) meta.setup.fenderHeightMm[1] = ParseDistanceMm(rf["FenderHeight"].as<std::string>(), meta.setup.fenderHeightMm[1]);
                     if (rf["SpringPerchOffset"]) meta.setup.cornerSpringPerchOffsetMm[1] = ParseDistanceMm(rf["SpringPerchOffset"].as<std::string>(), meta.setup.cornerSpringPerchOffsetMm[1]);
                 }
                 if (const YAML::Node lr = chassis["LeftRear"]; lr && lr.IsMap()) {
                     ParseTireCornerNode(lr, 2, meta.setup);
                     if (lr["CornerWeight"]) meta.setup.cornerWeightLbs[2] = parseWeightLbs(lr["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[2]);
                     if (lr["RideHeight"]) meta.setup.rideHeightMm[2] = ParseDistanceMm(lr["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[2]);
+                    if (lr["FenderHeight"]) meta.setup.fenderHeightMm[2] = ParseDistanceMm(lr["FenderHeight"].as<std::string>(), meta.setup.fenderHeightMm[2]);
                     if (lr["Camber"]) meta.setup.rearCamberDeg = ParseLeadingFloat(lr["Camber"].as<std::string>(), -2.8f);
                     if (lr["ToeIn"]) meta.setup.rearToeInMm = std::max(0.0f, ParseDistanceMm(lr["ToeIn"].as<std::string>(), meta.setup.rearToeInMm));
                     if (lr["SpringPerchOffset"]) {
@@ -422,6 +425,7 @@ Result<SessionMetadata> ParseSessionInfoYaml(std::string_view yamlText) {
                     ParseTireCornerNode(rr, 3, meta.setup);
                     if (rr["CornerWeight"]) meta.setup.cornerWeightLbs[3] = parseWeightLbs(rr["CornerWeight"].as<std::string>(), meta.setup.cornerWeightLbs[3]);
                     if (rr["RideHeight"]) meta.setup.rideHeightMm[3] = ParseDistanceMm(rr["RideHeight"].as<std::string>(), meta.setup.rideHeightMm[3]);
+                    if (rr["FenderHeight"]) meta.setup.fenderHeightMm[3] = ParseDistanceMm(rr["FenderHeight"].as<std::string>(), meta.setup.fenderHeightMm[3]);
                     if (rr["SpringPerchOffset"]) meta.setup.cornerSpringPerchOffsetMm[3] = ParseDistanceMm(rr["SpringPerchOffset"].as<std::string>(), meta.setup.cornerSpringPerchOffsetMm[3]);
                 }
             }

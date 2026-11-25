@@ -29,23 +29,23 @@ void DrawAxleBadge(ImDrawList* dl, float cx, float y, ImU32 fillCol, ImU32 borde
 struct SuspAxleGeometry {
     float headerY = 0.0f;
     float barTopY = 0.0f;
-    float barH = 78.0f;
-    float rowY[4]{};
-    float rowH = 21.0f;
+    float barH = 74.0f;
+    float rowY[7]{};
+    float rowH = 20.0f;
     float blockBottomY = 0.0f;
 };
 
 [[nodiscard]] SuspAxleGeometry ComputeSuspAxleGeometry(float startY, float lineH) noexcept {
     SuspAxleGeometry g{};
-    g.rowH = std::max(21.0f, lineH + 6.0f);
-    g.barH = 78.0f;
+    g.rowH = std::max(20.0f, lineH + 5.0f);
+    g.barH = 74.0f;
     g.headerY = startY;
     g.barTopY = g.headerY + lineH + 10.0f;
     const float firstRowY = g.barTopY + g.barH + 10.0f;
-    for (int r = 0; r < 4; ++r) {
+    for (int r = 0; r < 7; ++r) {
         g.rowY[r] = firstRowY + static_cast<float>(r) * g.rowH;
     }
-    g.blockBottomY = firstRowY + 4.0f * g.rowH + 10.0f;
+    g.blockBottomY = firstRowY + 7.0f * g.rowH + 10.0f;
     return g;
 }
 
@@ -102,13 +102,34 @@ void DrawCornerShockGraphic(ImDrawList* dl,
 
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + barW, y0 + barH), colBorder, 6.0f, 0, 1.2f);
 
-    // Numeric readouts aligned to shared axle rows
+    // Static garage corner geometry & weight (matching iRacing Metric / Imperial precision)
+    const ImU32 colGarage = IM_COL32(195, 224, 248, 255);
+    const std::string wtStr = FormatWeightValue(cm.cornerWeightLbs, unitSystem);
+    DrawCenteredText(dl, centerX, geom.rowY[0], colGarage, wtStr.c_str());
+
+    char rhBuf[48]{};
+    if (unitSystem == UnitSystem::Imperial) {
+        std::snprintf(rhBuf, sizeof(rhBuf), "%.3f in", LengthMmToDisplay(cm.rideHeightMm, unitSystem));
+    } else {
+        std::snprintf(rhBuf, sizeof(rhBuf), "%.1f mm", cm.rideHeightMm);
+    }
+    DrawCenteredText(dl, centerX, geom.rowY[1], colGarage, rhBuf);
+
+    char fhBuf[48]{};
+    if (unitSystem == UnitSystem::Imperial) {
+        std::snprintf(fhBuf, sizeof(fhBuf), "%.2f in", LengthMmToDisplay(cm.fenderHeightMm, unitSystem));
+    } else {
+        std::snprintf(fhBuf, sizeof(fhBuf), "%.1f mm", cm.fenderHeightMm);
+    }
+    DrawCenteredText(dl, centerX, geom.rowY[2], colGarage, fhBuf);
+
+    // Dynamic telemetry readouts aligned to shared axle rows
     char b1[48]{};
     std::snprintf(b1, sizeof(b1), "%.1f / %.1f %s",
                   LengthMmToDisplay(cm.meanStraightDeflMm, unitSystem),
                   LengthMmToDisplay(cm.maxCompressionMm, unitSystem),
                   LengthFineUnitLabel(unitSystem));
-    DrawCenteredText(dl, centerX, geom.rowY[0], colText, b1);
+    DrawCenteredText(dl, centerX, geom.rowY[3], colText, b1);
 
     const AppLanguage lang = GetActiveLanguage();
     char b2[48]{};
@@ -117,9 +138,9 @@ void DrawCornerShockGraphic(ImDrawList* dl,
                       LengthMmToDisplay(cm.bumpstopMarginMm, unitSystem),
                       LengthFineUnitLabel(unitSystem),
                       cm.bumpstopContactPct);
-        DrawCenteredText(dl, centerX, geom.rowY[1], hitBump ? IM_COL32(255, 110, 90, 255) : IM_COL32(90, 230, 145, 255), b2);
+        DrawCenteredText(dl, centerX, geom.rowY[4], hitBump ? IM_COL32(255, 110, 90, 255) : IM_COL32(90, 230, 145, 255), b2);
     } else {
-        DrawCenteredText(dl, centerX, geom.rowY[1], colMuted, Tr(lang, "N/A (solo Del)", "N/A (Front only)"));
+        DrawCenteredText(dl, centerX, geom.rowY[4], colMuted, Tr(lang, "N/A (solo Del)", "N/A (Front only)"));
     }
 
     char b3[48]{};
@@ -128,9 +149,9 @@ void DrawCornerShockGraphic(ImDrawList* dl,
     const ImU32 symCol = (std::fabs(cm.lowSpeedSymmetryPct) > 2.5f)
                              ? IM_COL32(255, 196, 72, 255)
                              : IM_COL32(95, 232, 148, 255);
-    DrawCenteredText(dl, centerX, geom.rowY[2], symCol, b3);
+    DrawCenteredText(dl, centerX, geom.rowY[5], symCol, b3);
 
-    DrawCenteredText(dl, centerX, geom.rowY[3], colMuted,
+    DrawCenteredText(dl, centerX, geom.rowY[6], colMuted,
                      cm.actionHint.size() > 44 ? cm.actionHint.substr(0, 44).c_str() : cm.actionHint.c_str());
 }
 
@@ -152,16 +173,19 @@ void DrawSuspCenterRows(ImDrawList* dl,
 
     const float lineH = ImGui::GetTextLineHeight();
     const float stripePadTop = std::max(1.0f, (geom.rowH - lineH) * 0.45f);
-    for (int r : {0, 2}) {
+    for (int r : {0, 2, 4, 6}) {
         const float y0 = geom.rowY[r] - stripePadTop;
         const float y1 = y0 + geom.rowH;
         dl->AddRectFilled(ImVec2(originX + 16.0f, y0), ImVec2(originX + canvasW - 16.0f, y1), colStripe, 4.0f);
     }
 
-    DrawCenteredText(dl, midCX, geom.rowY[0], colLabel, Tr(lang, "Recta / Comp. Max", "Straight / Max Comp."));
-    DrawCenteredText(dl, midCX, geom.rowY[1], colLabel, row1Title);
-    DrawCenteredText(dl, midCX, geom.rowY[2], colLabel, Tr(lang, "Simetria (Baja/Alta)", "Symmetry (Low/High)"));
-    DrawCenteredText(dl, midCX, geom.rowY[3], colLabel, Tr(lang, "Accion Sugerida", "Suggested Action"));
+    DrawCenteredText(dl, midCX, geom.rowY[0], colLabel, Tr(lang, "Peso Esquina", "Corner Weight"));
+    DrawCenteredText(dl, midCX, geom.rowY[1], colLabel, Tr(lang, "Altura Chasis", "Ride Height"));
+    DrawCenteredText(dl, midCX, geom.rowY[2], colLabel, Tr(lang, "Altura Guardabarro", "Fender Height"));
+    DrawCenteredText(dl, midCX, geom.rowY[3], colLabel, Tr(lang, "Recta / Comp. Max", "Straight / Max Comp."));
+    DrawCenteredText(dl, midCX, geom.rowY[4], colLabel, row1Title);
+    DrawCenteredText(dl, midCX, geom.rowY[5], colLabel, Tr(lang, "Simetria (Baja/Alta)", "Symmetry (Low/High)"));
+    DrawCenteredText(dl, midCX, geom.rowY[6], colLabel, Tr(lang, "Accion Sugerida", "Suggested Action"));
 }
 
 } // namespace

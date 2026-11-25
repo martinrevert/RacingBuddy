@@ -410,6 +410,7 @@ struct QueryTopics {
            << "- Brake Bias is locked at 50.0% (FORBIDDEN to suggest changing brake balance).\n"
            << "- Bump Rubber applies to the FRONT axle only. Rear Camber is not adjustable. Rear Toe-out (< 0 mm) is forbidden.\n"
            << "- Rear Wing only accepts 5, 10, or 15 deg. Front ARB: Stiff 1-3, Soft 1-3, or Disconnected. Rear ARB: Soft 1-2 or Disconnected.\n"
+           << "- Ride Height & Spring Perch Offset limits (Front & Rear): minimum legal static Ride Height is 111.0 mm (4.37 in) Front and 114.0 mm (4.49 in) Rear; mechanical Spring Perch Offset bounds are 70-125 mm Front and 65-125 mm Rear (decreasing perch offset raises ride height; increasing lowers it). Adding negative Front Camber lowers static Front Ride Height (~0.7 mm per -0.2 deg): NEVER recommend more negative Front Camber without checking that Front Ride Height stays >= 111.0 mm (pair a lower Front Spring Perch Offset L+R if headroom exists, or do not recommend more camber if perch is near 70 mm).\n"
            << "- Official GR86 damper convention: LOWER Front/Rear Rebound (- clicks) = more resistant to extension; HIGHER (+ clicks) = less resistant to extension. HIGHER Rear Bump (+ clicks) = stronger corner-exit traction.\n"
            << "- Empirical iRacing tire rules: NEVER assume an arbitrary fixed target (such as 207 kPa / 30 psi). Use the calibrated .ibt sweep target if active; otherwise optimize for a flat OMI/IMO crown (T_M ~= (T_O+T_I)/2) and warmer inner edge with T_I - T_O <= 7 C, never below 172 kPa (25.0 psi) cold.\n"
            << "- Respond in clear ENGLISH for all human-readable text ('summary', 'driver_advice', 'engineering_reasoning'), keeping canonical GR86 component names in 'component'.\n"
@@ -445,6 +446,7 @@ struct QueryTopics {
        << "- Brake Bias bloqueado en 50.0% (PROHIBIDO sugerir cambiar reparto de frenos).\n"
        << "- Bump Rubber solo en eje delantero. Rear Camber no es ajustable. Prohibido Rear Toe-out (< 0 mm).\n"
        << "- Rear Wing solo 5, 10 o 15 deg. Front ARB: Stiff 1-3, Soft 1-3 o Disconnected. Rear ARB: Soft 1-2 o Disconnected.\n"
+       << "- Limites de Altura y Spring Perch Offset (Delantero y Trasero): la altura estatica minima legal en iRacing es 111.0 mm (4.37 in) delante y 114.0 mm (4.49 in) detras; rango mecanico de Spring Perch Offset: 70-125 mm delante y 65-125 mm detras (bajar perch offset sube la altura; subirlo la baja). Sumar caida negativa delantera baja la altura delantera (~0.7 mm por cada -0.2 deg): NUNCA recomiendes mas Front Camber negativo sin comprobar que la altura delantera quede >= 111.0 mm (acompana con menor Front Spring Perch Offset L+R si hay margen, o no recomiendes mas caida si el perch ya esta cerca de 70 mm).\n"
        << "- Convencion oficial GR86 de amortiguadores: Front/Rear Rebound MAS BAJO (- clics) = mas resistente a expandirse; MAS ALTO (+ clics) = menos resistente a expandirse. Rear Bump MAS ALTO (+ clics) = mayor traccion al acelerar.\n"
        << "- Reglas termicas empiricas iRacing: NO asumas una presion fija arbitraria (como 207 kPa / 30 psi). Usa la meta calibrada por barrido .ibt si existe; si no, optimiza por corona plana OMI/IMO (T_M ~= (T_O+T_I)/2) e Interior mas caliente con T_I - T_O <= 7 C, nunca por debajo de 172 kPa (25.0 psi) en frio.\n"
        << "- Responde en ESPAÑOL para todos los textos legibles ('summary', 'driver_advice', 'engineering_reasoning'), manteniendo los nombres canonicos del componente en 'component'.\n"
@@ -864,11 +866,17 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
            << " mm | CrossWeight: " << cur.crossWeightPct << "% | NoseWeight: " << cur.noseWeightPct << "%\n"
            << "  [IN-CAR DIALS] Brake Bias: 50.0% (locked) | Pads: " << FormatBrakePadsForPrompt(cur.brakePads)
            << " | ABS: " << static_cast<int>(cur.absSetting) << " | TC: " << static_cast<int>(cur.tcSetting) << "\n"
-           << "  [FRONT CORNERS] Spring: " << cur.frontSpringRateNmm << " N/mm | Perch Offset: "
+           << "  [FRONT CORNERS] Weight LF/RF: " << cur.cornerWeightLbs[0] << "/" << cur.cornerWeightLbs[1]
+           << " lbs | RideHeight: " << cur.rideHeightMm[0] << "/" << cur.rideHeightMm[1]
+           << " mm | FenderHeight: " << cur.fenderHeightMm[0] << "/" << cur.fenderHeightMm[1]
+           << " mm | Spring: " << cur.frontSpringRateNmm << " N/mm | Perch Offset: "
            << cur.frontSpringPerchOffsetMm << " mm | Bump: " << static_cast<int>(cur.frontBumpClicks)
            << " clicks | Rebound: " << static_cast<int>(cur.frontReboundClicks)
            << " clicks | Camber: " << cur.frontCamberDeg << " deg\n"
-           << "  [REAR CORNERS] Spring: " << cur.rearSpringRateNmm << " N/mm | Perch Offset: "
+           << "  [REAR CORNERS] Weight LR/RR: " << cur.cornerWeightLbs[2] << "/" << cur.cornerWeightLbs[3]
+           << " lbs | RideHeight: " << cur.rideHeightMm[2] << "/" << cur.rideHeightMm[3]
+           << " mm | FenderHeight: " << cur.fenderHeightMm[2] << "/" << cur.fenderHeightMm[3]
+           << " mm | Spring: " << cur.rearSpringRateNmm << " N/mm | Perch Offset: "
            << cur.rearSpringPerchOffsetMm << " mm | Bump: " << static_cast<int>(cur.rearBumpClicks)
            << " clicks | Rebound: " << static_cast<int>(cur.rearReboundClicks)
            << " clicks | Camber: " << cur.rearCamberDeg << " deg | Rear Toe-in: " << cur.rearToeInMm << " mm\n"
@@ -1045,11 +1053,17 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
        << " mm | CrossWeight: " << cur.crossWeightPct << "% | NoseWeight: " << cur.noseWeightPct << "%\n"
        << "  [IN-CAR DIALS] Brake Bias: 50.0% (fijo) | Pads: " << FormatBrakePadsForPrompt(cur.brakePads)
        << " | ABS: " << static_cast<int>(cur.absSetting) << " | TC: " << static_cast<int>(cur.tcSetting) << "\n"
-       << "  [FRONT CORNERS] Spring: " << cur.frontSpringRateNmm << " N/mm | Perch Offset: "
+       << "  [FRONT CORNERS] Peso LF/RF: " << cur.cornerWeightLbs[0] << "/" << cur.cornerWeightLbs[1]
+       << " lbs | RideHeight: " << cur.rideHeightMm[0] << "/" << cur.rideHeightMm[1]
+       << " mm | FenderHeight: " << cur.fenderHeightMm[0] << "/" << cur.fenderHeightMm[1]
+       << " mm | Spring: " << cur.frontSpringRateNmm << " N/mm | Perch Offset: "
        << cur.frontSpringPerchOffsetMm << " mm | Bump: " << static_cast<int>(cur.frontBumpClicks)
        << " clics | Rebound: " << static_cast<int>(cur.frontReboundClicks)
        << " clics | Camber: " << cur.frontCamberDeg << " deg\n"
-       << "  [REAR CORNERS] Spring: " << cur.rearSpringRateNmm << " N/mm | Perch Offset: "
+       << "  [REAR CORNERS] Peso LR/RR: " << cur.cornerWeightLbs[2] << "/" << cur.cornerWeightLbs[3]
+       << " lbs | RideHeight: " << cur.rideHeightMm[2] << "/" << cur.rideHeightMm[3]
+       << " mm | FenderHeight: " << cur.fenderHeightMm[2] << "/" << cur.fenderHeightMm[3]
+       << " mm | Spring: " << cur.rearSpringRateNmm << " N/mm | Perch Offset: "
        << cur.rearSpringPerchOffsetMm << " mm | Bump: " << static_cast<int>(cur.rearBumpClicks)
        << " clics | Rebound: " << static_cast<int>(cur.rearReboundClicks)
        << " clics | Camber: " << cur.rearCamberDeg << " deg | Rear Toe-in: " << cur.rearToeInMm << " mm\n"

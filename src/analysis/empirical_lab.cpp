@@ -1545,6 +1545,9 @@ ChassisSuspensionLabResult AnalyzeStintChassisAndSuspension(const TelemetryRecor
 
     for (std::size_t c = 0; c < 4; ++c) {
         auto& cm = out.corners[c];
+        cm.cornerWeightLbs = recording.metadata.setup.cornerWeightLbs[c];
+        cm.rideHeightMm = recording.metadata.setup.rideHeightMm[c];
+        cm.fenderHeightMm = recording.metadata.setup.fenderHeightMm[c];
         cm.meanStraightDeflMm = straightDefls[c].empty() ? 0.0f : Percentile(straightDefls[c], 0.50f);
         cm.maxCompressionMm = (maxComp[c] > -1e5f) ? maxComp[c] : 0.0f;
         cm.maxReboundMm = (maxReb[c] < 1e5f) ? maxReb[c] : 0.0f;

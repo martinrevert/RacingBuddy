@@ -253,6 +253,10 @@ struct SuspensionCornerLabMetrics {
     float lowSpeedSymmetryPct = 0.0f;
     float lowSpeedTimePct = 0.0f;
     float highSpeedTimePct = 0.0f;
+    // Static garage corner geometry & weight (iRacing CarSetup.Chassis)
+    float cornerWeightLbs = 0.0f;
+    float rideHeightMm = 0.0f;
+    float fenderHeightMm = 0.0f;
     std::string actionHint;
 };
 

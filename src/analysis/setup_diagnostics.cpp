@@ -112,6 +112,52 @@ constexpr float kRadToDeg = 57.2957795f;
   return curRearRh - curFrontRh;
 }
 
+[[nodiscard]] std::pair<float, float> EffectiveAxlePerchMinMaxMm(
+    const gr86::GarageSetup& base,
+    const gr86::GarageSetup& prop,
+    bool front) noexcept {
+  const float baseScalar =
+      front ? base.frontSpringPerchOffsetMm : base.rearSpringPerchOffsetMm;
+  const float propScalar =
+      front ? prop.frontSpringPerchOffsetMm : prop.rearSpringPerchOffsetMm;
+  const float c0 =
+      front ? base.cornerSpringPerchOffsetMm[0] : base.cornerSpringPerchOffsetMm[2];
+  const float c1 =
+      front ? base.cornerSpringPerchOffsetMm[1] : base.cornerSpringPerchOffsetMm[3];
+  const float dPerch = propScalar - baseScalar;
+  float baseMin = std::min(c0, c1);
+  float baseMax = std::max(c0, c1);
+  if (baseScalar >= 10.0f) {
+    if (std::fabs(c0 - baseScalar) < 0.05f && c1 >= 10.0f) {
+      baseMin = std::min(c0, c1);
+      baseMax = std::max(c0, c1);
+    } else {
+      baseMin = baseScalar;
+      baseMax = baseScalar;
+    }
+  }
+  return {baseMin + dPerch, baseMax + dPerch};
+}
+
+[[nodiscard]] float EstimateEffectiveMinFrontRideHeightMm(
+    const gr86::GarageSetup& base,
+    const gr86::GarageSetup& prop) noexcept {
+  const float baseMin = std::min(base.rideHeightMm[0], base.rideHeightMm[1]);
+  const float dPerch = prop.frontSpringPerchOffsetMm - base.frontSpringPerchOffsetMm;
+  const float dSpring = (prop.frontSpringRateNmm - base.frontSpringRateNmm) * 0.18f;
+  const float dCamber = prop.frontCamberDeg - base.frontCamberDeg;
+  return baseMin - dPerch + dSpring + dCamber * gr86::kFrontCamberRideHeightDropMmPerDeg;
+}
+
+[[nodiscard]] float EstimateEffectiveMinRearRideHeightMm(
+    const gr86::GarageSetup& base,
+    const gr86::GarageSetup& prop) noexcept {
+  const float baseMin = std::min(base.rideHeightMm[2], base.rideHeightMm[3]);
+  const float dPerch = prop.rearSpringPerchOffsetMm - base.rearSpringPerchOffsetMm;
+  const float dSpring = (prop.rearSpringRateNmm - base.rearSpringRateNmm) * 0.18f;
+  return baseMin - dPerch + dSpring;
+}
+
 [[nodiscard]] SystemicBalanceAnalysis ComputeSystemicBalanceAnalysis(
     const gr86::GarageSetup& cur,
     const gr86::GarageSetup& prop,
@@ -746,6 +792,30 @@ ValidateGr86SetupProposal(const SetupChangeProposal &proposal,
     return ErrorCode::GuardrailViolation;
   }
 
+  // Guardrail #7: Front & Rear Spring Perch Offset mechanical bounds (when absolute garage reading >= 10 mm)
+  if (std::fabs(resultingSetup.frontSpringPerchOffsetMm) >= 10.0f &&
+      (resultingSetup.frontSpringPerchOffsetMm < gr86::kMinFrontPerchOffsetMm - 0.1f ||
+       resultingSetup.frontSpringPerchOffsetMm > gr86::kMaxFrontPerchOffsetMm + 0.1f)) {
+    return ErrorCode::GuardrailViolation;
+  }
+  if (std::fabs(resultingSetup.rearSpringPerchOffsetMm) >= 10.0f &&
+      (resultingSetup.rearSpringPerchOffsetMm < gr86::kMinRearPerchOffsetMm - 0.1f ||
+       resultingSetup.rearSpringPerchOffsetMm > gr86::kMaxRearPerchOffsetMm + 0.1f)) {
+    return ErrorCode::GuardrailViolation;
+  }
+
+  // Guardrail #8: Front & Rear minimum legal static ride heights (when populated)
+  if ((resultingSetup.rideHeightMm[0] > 1.0f &&
+       resultingSetup.rideHeightMm[0] < gr86::kMinFrontRideHeightMm - 0.1f) ||
+      (resultingSetup.rideHeightMm[1] > 1.0f &&
+       resultingSetup.rideHeightMm[1] < gr86::kMinFrontRideHeightMm - 0.1f) ||
+      (resultingSetup.rideHeightMm[2] > 1.0f &&
+       resultingSetup.rideHeightMm[2] < gr86::kMinRearRideHeightMm - 0.1f) ||
+      (resultingSetup.rideHeightMm[3] > 1.0f &&
+       resultingSetup.rideHeightMm[3] < gr86::kMinRearRideHeightMm - 0.1f)) {
+    return ErrorCode::GuardrailViolation;
+  }
+
   return Result<void>::Ok();
 }
 
@@ -1164,24 +1234,36 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                       true});
 
                                               if (m.entryOversteerScore > 0.18f) {
-                                                const float curPerch =
-                                                    report.proposedSetup.rearSpringPerchOffsetMm;
-                                                const float nextPerch = curPerch + 1.0f;
-                                                report.proposedSetup.rearSpringPerchOffsetMm = nextPerch;
-                                                AppendProposalIfValid(
-                                                    report,
-                                                    SetupChangeProposal{
-                                                        "Rear Spring Perch Offset",
-                                                        FormatPerchVal(curPerch, unitSystem),
-                                                        FormatPerchVal(nextPerch, unitSystem),
-                                                        Tr("Ajustar LR y RR juntos para mantener Cross Weight en 50.0%.",
-                                                           "Adjust LR and RR equally to hold Cross Weight at 50.0%."),
-                                                        (en ? ("Increasing Rear Spring Perch Offset (" + FormatPerchDelta(+1.0f, unitSystem) +
-                                                               ") lowers rear ride height, cuts rake, and calms corner entry.")
-                                                            : ("Aumentar Rear Spring Perch Offset (" + FormatPerchDelta(+1.0f, unitSystem) +
-                                                               ") baja la altura trasera, reduce rake y calma la entrada.")),
-                                                        SetupScenarioId::EntryOversteer,
-                                                        false});
+                                                const auto &baseSetup = recording.metadata.setup;
+                                                const float estRearRhAfter =
+                                                    EstimateEffectiveMinRearRideHeightMm(baseSetup, report.proposedSetup) - 1.0f;
+                                                const auto [rearPerchMin, rearPerchMax] =
+                                                    EffectiveAxlePerchMinMaxMm(baseSetup, report.proposedSetup, false);
+                                                if (estRearRhAfter >= gr86::kMinRearRideHeightMm &&
+                                                    rearPerchMax + 1.0f <= gr86::kMaxRearPerchOffsetMm) {
+                                                  const float curPerch =
+                                                      report.proposedSetup.rearSpringPerchOffsetMm;
+                                                  const float nextPerch = curPerch + 1.0f;
+                                                  report.proposedSetup.rearSpringPerchOffsetMm = nextPerch;
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Rear Spring Perch Offset",
+                                                          FormatPerchVal(curPerch, unitSystem),
+                                                          FormatPerchVal(nextPerch, unitSystem),
+                                                          Tr("Ajustar LR y RR juntos para mantener Cross Weight en 50.0%.",
+                                                             "Adjust LR and RR equally to hold Cross Weight at 50.0%."),
+                                                          (en ? ("Increasing Rear Spring Perch Offset (" + FormatPerchDelta(+1.0f, unitSystem) +
+                                                                 ") lowers rear ride height, cuts rake, and calms corner entry.")
+                                                              : ("Aumentar Rear Spring Perch Offset (" + FormatPerchDelta(+1.0f, unitSystem) +
+                                                                 ") baja la altura trasera, reduce rake y calma la entrada.")),
+                                                          SetupScenarioId::EntryOversteer,
+                                                          false});
+                                                } else {
+                                                  report.warnings.push_back(Tr(
+                                                      "No se propuso bajar la zaga (+1.0 mm Rear Spring Perch Offset) porque la altura trasera ya esta en el limite legal de iRacing (>= 114.0 mm / 4.49 in) o el perch alcanzo su tope (125 mm).",
+                                                      "Skipped lowering the rear (+1.0 mm Rear Spring Perch Offset) because Rear Ride Height is already at the iRacing legal floor (>= 114.0 mm / 4.49 in) or perch is at its mechanical limit (125 mm)."));
+                                                }
                                               }
                                             }
 
@@ -1237,24 +1319,33 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           false});
                                                 }
 
-                                                const float curFPerch =
-                                                    report.proposedSetup.frontSpringPerchOffsetMm;
-                                                const float nextFPerch = curFPerch - 1.0f;
-                                                report.proposedSetup.frontSpringPerchOffsetMm = nextFPerch;
-                                                AppendProposalIfValid(
-                                                    report,
-                                                    SetupChangeProposal{
-                                                        "Front Spring Perch Offset",
-                                                        FormatPerchVal(curFPerch, unitSystem),
-                                                        FormatPerchVal(nextFPerch, unitSystem),
-                                                        Tr("Modificar LF y RF identicos para mantener Cross Weight 50.0%.",
-                                                           "Match LF and RF changes to keep Cross Weight at 50.0%."),
-                                                        (en ? ("Lowering Front Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
-                                                               ") adds preload and raises front ride height for extra bump travel.")
-                                                            : ("Reducir Front Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
-                                                               ") aumenta precarga y sube altura delantera dando mas recorrido libre.")),
-                                                        SetupScenarioId::MidCornerPush,
-                                                        false});
+                                                const auto &baseSetup = recording.metadata.setup;
+                                                const auto [frontPerchMin, frontPerchMax] =
+                                                    EffectiveAxlePerchMinMaxMm(baseSetup, report.proposedSetup, true);
+                                                if (frontPerchMin - 1.0f >= gr86::kMinFrontPerchOffsetMm) {
+                                                  const float curFPerch =
+                                                      report.proposedSetup.frontSpringPerchOffsetMm;
+                                                  const float nextFPerch = curFPerch - 1.0f;
+                                                  report.proposedSetup.frontSpringPerchOffsetMm = nextFPerch;
+                                                  AppendProposalIfValid(
+                                                      report,
+                                                      SetupChangeProposal{
+                                                          "Front Spring Perch Offset",
+                                                          FormatPerchVal(curFPerch, unitSystem),
+                                                          FormatPerchVal(nextFPerch, unitSystem),
+                                                          Tr("Modificar LF y RF identicos para mantener Cross Weight 50.0%.",
+                                                             "Match LF and RF changes to keep Cross Weight at 50.0%."),
+                                                          (en ? ("Lowering Front Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                                 ") adds preload and raises front ride height for extra bump travel.")
+                                                              : ("Reducir Front Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                                 ") aumenta precarga y sube altura delantera dando mas recorrido libre.")),
+                                                          SetupScenarioId::MidCornerPush,
+                                                          false});
+                                                } else {
+                                                  report.warnings.push_back(Tr(
+                                                      "Front Spring Perch Offset ya alcanzo su limite minimo mecanico (70.0 mm / 2.76 in); no es posible subir mas el morro por perch.",
+                                                      "Front Spring Perch Offset is already at its minimum mechanical limit (70.0 mm / 2.76 in); cannot raise front ride height further via perch."));
+                                                }
                                               }
                                             } else if (m.midCornerPushScore > 0.12f &&
                                                        !(lapAnalysis && lapAnalysis->hasEarlyThrottle)) {
@@ -1410,24 +1501,33 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                         false});
                                               }
 
-                                              const float curRPerch =
-                                                  report.proposedSetup.rearSpringPerchOffsetMm;
-                                              const float nextRPerch = curRPerch - 1.0f;
-                                              report.proposedSetup.rearSpringPerchOffsetMm = nextRPerch;
-                                              AppendProposalIfValid(
-                                                  report,
-                                                  SetupChangeProposal{
-                                                      "Rear Spring Perch Offset",
-                                                      FormatPerchVal(curRPerch, unitSystem),
-                                                      FormatPerchVal(nextRPerch, unitSystem),
-                                                      Tr("Ajustar LR y RR identicos (Cross Weight 50.0%).",
-                                                         "Adjust LR and RR equally (50.0% Cross Weight)."),
-                                                      (en ? ("Lowering Rear Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
-                                                             ") adds preload and raises the rear (positive rake), loading the front axle on throttle.")
-                                                          : ("Reducir Rear Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
-                                                             ") aumenta precarga y eleva la zaga (rake positivo), cargando el eje delantero al abrir gas.")),
-                                                      SetupScenarioId::PushOnExit,
-                                                      false});
+                                              const auto &baseSetup = recording.metadata.setup;
+                                              const auto [rearPerchMin, rearPerchMax] =
+                                                  EffectiveAxlePerchMinMaxMm(baseSetup, report.proposedSetup, false);
+                                              if (rearPerchMin - 1.0f >= gr86::kMinRearPerchOffsetMm) {
+                                                const float curRPerch =
+                                                    report.proposedSetup.rearSpringPerchOffsetMm;
+                                                const float nextRPerch = curRPerch - 1.0f;
+                                                report.proposedSetup.rearSpringPerchOffsetMm = nextRPerch;
+                                                AppendProposalIfValid(
+                                                    report,
+                                                    SetupChangeProposal{
+                                                        "Rear Spring Perch Offset",
+                                                        FormatPerchVal(curRPerch, unitSystem),
+                                                        FormatPerchVal(nextRPerch, unitSystem),
+                                                        Tr("Ajustar LR y RR identicos (Cross Weight 50.0%).",
+                                                           "Adjust LR and RR equally (50.0% Cross Weight)."),
+                                                        (en ? ("Lowering Rear Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                               ") adds preload and raises the rear (positive rake), loading the front axle on throttle.")
+                                                            : ("Reducir Rear Spring Perch Offset (" + FormatPerchDelta(-1.0f, unitSystem) +
+                                                               ") aumenta precarga y eleva la zaga (rake positivo), cargando el eje delantero al abrir gas.")),
+                                                        SetupScenarioId::PushOnExit,
+                                                        false});
+                                              } else {
+                                                report.warnings.push_back(Tr(
+                                                    "Rear Spring Perch Offset ya alcanzo su limite minimo mecanico (65.0 mm / 2.56 in); no es posible elevar mas la zaga por perch.",
+                                                    "Rear Spring Perch Offset is already at its minimum mechanical limit (65.0 mm / 2.56 in); cannot raise rear ride height further via perch."));
+                                              }
                                             }
 
                                             // Scenarios 7 & 8: High-Speed Aero Balance & GR86 Drag Awareness (>125 km/h)
@@ -1573,20 +1673,65 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                                           SetupScenarioId::EnduranceThermalOverpressure,
                                                           false});
                                                 } else if (avgFrontDtc < 1.5f && curFCamber > -4.5f) {
+                                                  const auto &baseSetup = recording.metadata.setup;
                                                   const float nextFCamber = std::max(-4.5f, curFCamber - 0.2f);
-                                                  report.proposedSetup.frontCamberDeg = nextFCamber;
-                                                  AppendProposalIfValid(
-                                                      report,
-                                                      SetupChangeProposal{
-                                                          "Front Camber",
-                                                          FormatDegVal(curFCamber),
-                                                          FormatDegVal(nextFCamber),
-                                                          Tr("Vigilar que T_I - T_O no supere los 7 C tras 5 vueltas.",
-                                                             "Ensure T_I - T_O stays <= 7 C after 5 laps."),
-                                                          Tr("Hombro exterior delantero demasiado caliente frente al interior (T_I - T_O < 1.5 C): sumar -0.2 deg de caida negativa aumenta agarre lateral.",
-                                                             "Front outside shoulder running too hot vs inside (T_I - T_O < 1.5 C): adding -0.2 deg camber boosts lateral grip."),
-                                                          SetupScenarioId::MidCornerPush,
-                                                          false});
+                                                  const float camberRhDropMm =
+                                                      std::fabs(nextFCamber - curFCamber) * gr86::kFrontCamberRideHeightDropMmPerDeg;
+                                                  const float estFrontRhNow =
+                                                      EstimateEffectiveMinFrontRideHeightMm(baseSetup, report.proposedSetup);
+                                                  const float estFrontRhAfter = estFrontRhNow - camberRhDropMm;
+                                                  const auto [frontPerchMin, frontPerchMax] =
+                                                      EffectiveAxlePerchMinMaxMm(baseSetup, report.proposedSetup, true);
+
+                                                  const bool needsPerchComp =
+                                                      (estFrontRhAfter < gr86::kMinFrontRideHeightMm + 0.5f);
+                                                  const float neededRaiseMm = needsPerchComp
+                                                      ? std::max(1.5f, std::ceil((gr86::kMinFrontRideHeightMm + 0.8f - estFrontRhAfter) * 2.0f) * 0.5f)
+                                                      : 0.0f;
+
+                                                  if (needsPerchComp &&
+                                                      (frontPerchMin - neededRaiseMm < gr86::kMinFrontPerchOffsetMm)) {
+                                                    report.warnings.push_back(Tr(
+                                                        "No se propuso mas caida negativa delantera (-0.2 deg Front Camber): bajaria la altura delantera por debajo del minimo legal de iRacing (111.0 mm / 4.37 in) y el Front Spring Perch Offset ya esta en su limite minimo (70.0 mm / 2.76 in).",
+                                                        "Blocked adding more negative Front Camber (-0.2 deg): it would drop static Front Ride Height below the iRacing legal floor (111.0 mm / 4.37 in) and Front Spring Perch Offset is already at its minimum mechanical limit (70.0 mm / 2.76 in)."));
+                                                  } else {
+                                                    if (needsPerchComp) {
+                                                      const float curFPerch = report.proposedSetup.frontSpringPerchOffsetMm;
+                                                      const float nextFPerch = curFPerch - neededRaiseMm;
+                                                      report.proposedSetup.frontSpringPerchOffsetMm = nextFPerch;
+                                                      AppendProposalIfValid(
+                                                          report,
+                                                          SetupChangeProposal{
+                                                              "Front Spring Perch Offset",
+                                                              FormatPerchVal(curFPerch, unitSystem),
+                                                              FormatPerchVal(nextFPerch, unitSystem),
+                                                              Tr("Aplicar ANTES de sumar caida negativa delantera (LF y RF iguales, Cross Weight 50.0%).",
+                                                                 "Apply BEFORE adding negative Front Camber (match LF and RF, Cross Weight 50.0%)."),
+                                                              (en ? ("Compensating Front Spring Perch Offset (" + FormatPerchDelta(-neededRaiseMm, unitSystem) +
+                                                                     ") raises static Front Ride Height so the -0.2 deg camber step stays above the iRacing 111.0 mm (4.37 in) tech floor.")
+                                                                  : ("Compensacion de Front Spring Perch Offset (" + FormatPerchDelta(-neededRaiseMm, unitSystem) +
+                                                                     ") eleva la altura delantera estatica para que sumar -0.2 deg de caida no viole el minimo legal de 111.0 mm (4.37 in) en iRacing.")),
+                                                              SetupScenarioId::MidCornerPush,
+                                                              false});
+                                                    }
+
+                                                    report.proposedSetup.frontCamberDeg = nextFCamber;
+                                                    AppendProposalIfValid(
+                                                        report,
+                                                        SetupChangeProposal{
+                                                            "Front Camber",
+                                                            FormatDegVal(curFCamber),
+                                                            FormatDegVal(nextFCamber),
+                                                            needsPerchComp
+                                                                ? Tr("Requiere bajar Front Spring Perch Offset (arriba) para evitar error de altura minima en iRacing; vigilar T_I - T_O <= 7 C.",
+                                                                     "Requires lowering Front Spring Perch Offset (above) to avoid iRacing Low Ride Height tech fail; keep T_I - T_O <= 7 C.")
+                                                                : Tr("Verificar altura delantera >= 111.0 mm (4.37 in) y vigilar que T_I - T_O no supere los 7 C tras 5 vueltas.",
+                                                                     "Verify Front Ride Height stays >= 111.0 mm (4.37 in) and ensure T_I - T_O stays <= 7 C after 5 laps."),
+                                                            Tr("Hombro exterior delantero demasiado caliente frente al interior (T_I - T_O < 1.5 C): sumar -0.2 deg de caida negativa aumenta agarre lateral.",
+                                                               "Front outside shoulder running too hot vs inside (T_I - T_O < 1.5 C): adding -0.2 deg camber boosts lateral grip."),
+                                                            SetupScenarioId::MidCornerPush,
+                                                            false});
+                                                  }
                                                 }
                                               }
 

@@ -396,13 +396,13 @@ if(WIN32)
     set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
     set(CPACK_NSIS_MODIFY_PATH OFF)
     set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
-    set(CPACK_NSIS_DEFINES "RequestExecutionLevel admin")
+    set(CPACK_NSIS_DEFINES "RequestExecutionLevel admin
+!include \\\"x64.nsh\\\"")
     set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "
-        !include \\\"x64.nsh\\\"
-        \${IfNot} \${RunningX64}
+        \\\${IfNot} \\\${RunningX64}
             MessageBox MB_OK|MB_ICONSTOP \\\"RacingBuddy requiere Windows x64 (64-bit).\\\"
             Abort
-        \${EndIf}
+        \\\${EndIf}
     ")
     set(CPACK_NSIS_EXTRA_UNINSTALL_COMMANDS "
         IfSilent +4 0

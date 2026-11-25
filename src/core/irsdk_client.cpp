@@ -39,6 +39,12 @@ void AssignIfMatch(std::string_view name,
     else if (name == "Gear") table.gear = field;
     else if (name == "TrackTempCrew" || name == "TrackTemp") table.trackTemp = field;
     else if (name == "AirTemp") table.airTemp = field;
+    else if (name == "RelativeHumidity") table.relativeHumidity = field;
+    else if (name == "TrackWetness") table.trackWetness = field;
+    else if (name == "Precipitation") table.precipitation = field;
+    else if (name == "WindVel") table.windVel = field;
+    else if (name == "WindDir") table.windDir = field;
+    else if (name == "Skies") table.skies = field;
     else if (name == "FuelLevel") table.fuelLevel = field;
     else if (name == "FuelUsePerHour") table.fuelUsePerHour = field;
     else if (name == "BrakeABSactive") table.brakeAbsActive = field;
@@ -336,6 +342,20 @@ void LiveIrSdkSource::DecodeFrame(int32_t tick, int32_t bufLen, TelemetrySample&
     out.gear = static_cast<int8_t>(ReadScalarInt(f, bufLen, offsets_.gear, 0));
     out.trackTempC = ReadScalarFloat(f, bufLen, offsets_.trackTemp, 25.0f);
     out.airTempC = ReadScalarFloat(f, bufLen, offsets_.airTemp, 20.0f);
+    out.hasWeatherChannels = (offsets_.trackTemp.offset >= 0 || offsets_.airTemp.offset >= 0 ||
+                              offsets_.relativeHumidity.offset >= 0 || offsets_.trackWetness.offset >= 0);
+    if (offsets_.relativeHumidity.offset >= 0) {
+        const float rawHum = ReadScalarFloat(f, bufLen, offsets_.relativeHumidity, 0.0f);
+        out.relativeHumidityPct = std::clamp((rawHum <= 1.05f) ? (rawHum * 100.0f) : rawHum, 0.0f, 100.0f);
+    }
+    if (offsets_.precipitation.offset >= 0) {
+        const float rawPrecip = ReadScalarFloat(f, bufLen, offsets_.precipitation, 0.0f);
+        out.precipitationPct = std::clamp((rawPrecip <= 1.05f) ? (rawPrecip * 100.0f) : rawPrecip, 0.0f, 100.0f);
+    }
+    out.windVelMs = ReadScalarFloat(f, bufLen, offsets_.windVel, 0.0f);
+    out.windDirRad = ReadScalarFloat(f, bufLen, offsets_.windDir, 0.0f);
+    out.trackWetness = static_cast<int8_t>(std::clamp(ReadScalarInt(f, bufLen, offsets_.trackWetness, 0), 0, 7));
+    out.skies = static_cast<int8_t>(std::clamp(ReadScalarInt(f, bufLen, offsets_.skies, 0), 0, 3));
     out.fuelLevelLiters = ReadScalarFloat(f, bufLen, offsets_.fuelLevel, 25.0f);
     const float rawFuelUse = ReadScalarFloat(f, bufLen, offsets_.fuelUsePerHour, 0.0f);
     const float fuelDensity = (metadata_.fuelKgPerLtr > 0.4f && metadata_.fuelKgPerLtr < 1.5f)

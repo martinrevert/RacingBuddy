@@ -808,10 +808,26 @@ DiagnoseGr86Setup(const TelemetryRecording &recording,
                                               }
                                             }
 
+                                            // For tire pressures/temps/wear, ALWAYS use the stabilized end-of-stint lap
+                                            // (last valid timed lap of the same stint, or final valid lap of the stint)
+                                            // instead of an early record lap where tires have not reached thermal equilibrium.
+                                            const LapTelemetryData *tireRefLap = chosenLap;
+                                            if (chosenLap != nullptr && !report.stint.validLaps.empty()) {
+                                              const LapTelemetryData *sameStintLast = nullptr;
+                                              for (const LapTelemetryData *vl : report.stint.validLaps) {
+                                                if (vl != nullptr && vl->stintIndex == chosenLap->stintIndex) {
+                                                  sameStintLast = vl;
+                                                }
+                                              }
+                                              tireRefLap = (sameStintLast != nullptr)
+                                                               ? sameStintLast
+                                                               : report.stint.validLaps.back();
+                                            }
+
                                             report.tires =
                                                 AnalyzeTireDiagnostics(
                                                     recording.metadata.setup,
-                                                    report.stint, chosenLap,
+                                                    report.stint, tireRefLap,
                                                     calibration);
 
                                             if (chosenLap == nullptr) {

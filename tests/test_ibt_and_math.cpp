@@ -384,3 +384,70 @@ TEST_CASE("SegmentSamplesIntoLaps compensates for iRacing post-SF freeze and "
   REQUIRE(laps[2].lapNumber == 3);
   REQUIRE(laps[2].lapTimeSeconds == Catch::Approx(86.0f).margin(0.08f));
 }
+
+TEST_CASE("IBT reader decodes 60Hz weather channels and aggregates per-lap track temp, humidity, wetness, and wind",
+          "[phase1][ibt][weather]") {
+  const auto ibtPath = std::filesystem::temp_directory_path() / "rb_weather_test.ibt";
+  std::error_code ec;
+  std::filesystem::remove(ibtPath, ec);
+
+  const std::string yaml =
+      "WeekendInfo:\n"
+      "  TrackID: 432\n"
+      "  TrackDisplayName: Watkins Glen International\n"
+      "  TrackLength: 5.55 km\n"
+      "  TrackSurfaceTemp: 28.0 C\n"
+      "  TrackAirTemp: 20.0 C\n";
+
+  std::vector<rb::TelemetrySample> samples;
+  samples.reserve(240);
+  for (int i = 0; i < 240; ++i) {
+    rb::TelemetrySample s{};
+    s.tickCount = static_cast<uint64_t>(i);
+    s.sessionTimeSec = static_cast<double>(i) / 60.0;
+    s.lap = (i < 120) ? 1 : 2;
+    s.lapDistPct = static_cast<float>(i % 120) / 120.0f;
+    s.lapDistMeters = s.lapDistPct * 5550.0f;
+    s.speedMs = 42.0f;
+    s.onTrack = true;
+    s.hasWeatherChannels = true;
+    if (s.lap == 1) {
+      s.trackTempC = 28.5f;
+      s.airTempC = 20.0f;
+      s.relativeHumidityPct = 48.0f;
+      s.trackWetness = 1; // Dry
+      s.precipitationPct = 0.0f;
+      s.windVelMs = 3.0f; // 10.8 km/h
+    } else {
+      s.trackTempC = 25.0f;
+      s.airTempC = 19.0f;
+      s.relativeHumidityPct = 76.0f;
+      s.trackWetness = 3; // Damp
+      s.precipitationPct = 18.0f;
+      s.windVelMs = 5.0f; // 18.0 km/h
+    }
+    samples.push_back(s);
+  }
+
+  REQUIRE(rb::WriteIbtFile(ibtPath, yaml, samples).has_value());
+  const auto readRes = rb::ReadIbtFile(ibtPath);
+  std::filesystem::remove(ibtPath, ec);
+
+  REQUIRE(readRes.has_value());
+  const auto& rec = readRes.value();
+  REQUIRE(rec.laps.size() == 2);
+
+  REQUIRE(rec.laps[0].hasWeatherData);
+  REQUIRE(rec.laps[0].avgTrackTempC == Catch::Approx(28.5f).margin(0.1f));
+  REQUIRE(rec.laps[0].avgHumidityPct == Catch::Approx(48.0f).margin(0.5f));
+  REQUIRE(rec.laps[0].maxTrackWetness == 1);
+  REQUIRE(rec.laps[0].maxPrecipitationPct == Catch::Approx(0.0f).margin(0.5f));
+  REQUIRE(rec.laps[0].avgWindSpeedKmh == Catch::Approx(10.8f).margin(0.3f));
+
+  REQUIRE(rec.laps[1].hasWeatherData);
+  REQUIRE(rec.laps[1].avgTrackTempC == Catch::Approx(25.0f).margin(0.1f));
+  REQUIRE(rec.laps[1].avgHumidityPct == Catch::Approx(76.0f).margin(0.5f));
+  REQUIRE(rec.laps[1].maxTrackWetness == 3);
+  REQUIRE(rec.laps[1].maxPrecipitationPct == Catch::Approx(18.0f).margin(0.5f));
+  REQUIRE(rec.laps[1].avgWindSpeedKmh == Catch::Approx(18.0f).margin(0.3f));
+}

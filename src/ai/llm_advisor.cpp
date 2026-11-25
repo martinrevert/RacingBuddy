@@ -968,7 +968,15 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
                                 : (lap.isValid ? "CLEAN" : "INCOMPLETE"))))));
                 ss << "  L" << lap.lapNumber << " [Stint " << lap.stintIndex << "]: "
                    << FormatLapTimeMmSsMs(lap.lapTimeSeconds) << " (" << lbl
-                   << ", Fuel " << lap.fuelEndLiters << "L)\n";
+                   << ", Fuel " << lap.fuelEndLiters << "L";
+                if (lap.hasWeatherData) {
+                    ss << ", Track " << lap.avgTrackTempC << "C, Hum " << static_cast<int>(lap.avgHumidityPct) << "%";
+                    if (lap.maxTrackWetness >= 2 || lap.maxPrecipitationPct > 1.0f) {
+                        ss << ", Wet=" << static_cast<int>(lap.maxTrackWetness)
+                           << "/Rain=" << static_cast<int>(lap.maxPrecipitationPct) << "%";
+                    }
+                }
+                ss << ")\n";
             }
         }
 
@@ -1140,7 +1148,15 @@ std::string LlmAdvisor::BuildSystemicEngineeringDossier(const AiQueryRequest& re
                             : (lap.isValid ? "LIMPIA" : "INCOMPLETA"))))));
             ss << "  V" << lap.lapNumber << " [Stint " << lap.stintIndex << "]: "
                << FormatLapTimeMmSsMs(lap.lapTimeSeconds) << " (" << lbl
-               << ", Fuel " << lap.fuelEndLiters << "L)\n";
+               << ", Fuel " << lap.fuelEndLiters << "L";
+            if (lap.hasWeatherData) {
+                ss << ", Pista " << lap.avgTrackTempC << "C, Hum " << static_cast<int>(lap.avgHumidityPct) << "%";
+                if (lap.maxTrackWetness >= 2 || lap.maxPrecipitationPct > 1.0f) {
+                    ss << ", Agua=" << static_cast<int>(lap.maxTrackWetness)
+                       << "/Lluvia=" << static_cast<int>(lap.maxPrecipitationPct) << "%";
+                }
+            }
+            ss << ")\n";
         }
     }
 

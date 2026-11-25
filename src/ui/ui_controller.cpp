@@ -1119,17 +1119,45 @@ void UIController::RenderSessionManagerPanel() {
         (!lap.isFirstLaunchLap && lap.incidentCount > 0) ? " (1x+)" : "";
     const char *refuelSuffix = lap.hadRefuel ? Tr(lang, " [Recarga]", " [Refuel]") : "";
 
-    char label[176];
+    auto formatWetnessShort = [lang](int8_t w) -> const char* {
+      switch (w) {
+        case 2: return Tr(lang, "Casi seco", "Mostly Dry");
+        case 3: return Tr(lang, "Humedo", "Damp");
+        case 4: return Tr(lang, "Mojado leve", "Light Wet");
+        case 5: return Tr(lang, "Mojado", "Wet");
+        case 6: return Tr(lang, "Muy mojado", "Very Wet");
+        case 7: return Tr(lang, "Encharcado", "Standing Water");
+        default: return Tr(lang, "Seco", "Dry");
+      }
+    };
+
+    char weatherSuffix[72] = "";
+    if (lap.hasWeatherData) {
+      const float trkDisp = TempCToDisplay(lap.avgTrackTempC, settings_.unitSystem);
+      const char *tUnit = TempUnitLabel(settings_.unitSystem);
+      if (lap.maxTrackWetness >= 2 || lap.maxPrecipitationPct > 1.0f) {
+        std::snprintf(weatherSuffix, sizeof(weatherSuffix), " | %.1f%s %.0f%% %s",
+                      trkDisp, tUnit, lap.avgHumidityPct, formatWetnessShort(lap.maxTrackWetness));
+      } else if (lap.avgHumidityPct > 0.5f) {
+        std::snprintf(weatherSuffix, sizeof(weatherSuffix), " | %.1f%s %.0f%%",
+                      trkDisp, tUnit, lap.avgHumidityPct);
+      } else {
+        std::snprintf(weatherSuffix, sizeof(weatherSuffix), " | %.1f%s",
+                      trkDisp, tUnit);
+      }
+    }
+
+    char label[256];
     if (maxStintIdx > 1) {
-      std::snprintf(label, sizeof(label), Tr(lang, "V%2d [S%d] | %s | %s%s%s", "L%2d [S%d] | %s | %s%s%s"),
+      std::snprintf(label, sizeof(label), Tr(lang, "V%2d [S%d] | %s | %s%s%s%s", "L%2d [S%d] | %s | %s%s%s%s"),
                     lap.lapNumber, lap.stintIndex,
                     FormatLapTimeMmSsMs(lap.lapTimeSeconds).c_str(), tag,
-                    incSuffix, refuelSuffix);
+                    incSuffix, refuelSuffix, weatherSuffix);
     } else {
-      std::snprintf(label, sizeof(label), Tr(lang, "Vuelta %2d | %s | %s%s%s", "Lap %2d | %s | %s%s%s"),
+      std::snprintf(label, sizeof(label), Tr(lang, "Vuelta %2d | %s | %s%s%s%s", "Lap %2d | %s | %s%s%s%s"),
                     lap.lapNumber,
                     FormatLapTimeMmSsMs(lap.lapTimeSeconds).c_str(), tag,
-                    incSuffix, refuelSuffix);
+                    incSuffix, refuelSuffix, weatherSuffix);
     }
 
     ImGui::PushStyleColor(ImGuiCol_Text, textColor);
@@ -1143,6 +1171,19 @@ void UIController::RenderSessionManagerPanel() {
                   lap.lapNumber, lap.stintIndex,
                   FuelLitersToDisplay(lap.fuelBurnedLiters, settings_.unitSystem),
                   FuelUnitLabel(settings_.unitSystem));
+      if (lap.hasWeatherData) {
+        ImGui::TextColored(
+            ImVec4(0.45f, 0.85f, 1.0f, 1.0f),
+            Tr(lang,
+               "Clima: Pista %.1f %s | Aire %.1f %s | Humedad %.0f%% | Viento %.0f %s | %s (Lluvia %.0f%%)",
+               "Weather: Track %.1f %s | Air %.1f %s | Humidity %.0f%% | Wind %.0f %s | %s (Rain %.0f%%)"),
+            TempCToDisplay(lap.avgTrackTempC, settings_.unitSystem), TempUnitLabel(settings_.unitSystem),
+            TempCToDisplay(lap.avgAirTempC, settings_.unitSystem), TempUnitLabel(settings_.unitSystem),
+            lap.avgHumidityPct,
+            SpeedKmhToDisplay(lap.avgWindSpeedKmh, settings_.unitSystem), SpeedUnitLabel(settings_.unitSystem),
+            formatWetnessShort(lap.maxTrackWetness),
+            lap.maxPrecipitationPct);
+      }
       if (includedInTechnical) {
         ImGui::TextColored(
             ImVec4(0.35f, 0.90f, 0.60f, 1.0f), "%s",

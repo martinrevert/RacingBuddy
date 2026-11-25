@@ -327,6 +327,34 @@ TEST_CASE("Deterministic GR86 setup matrix handles all 9 dynamic scenarios",
             rb::gr86::kMinColdTirePressurePsi - 0.01f);
     REQUIRE_FALSE(rep.warnings.empty());
   }
+
+  // 9b. Selecting an early record lap in a multi-lap race stint must evaluate tire pressures
+  //     from the stabilized end-of-stint lap, NOT the early lap where tires were still warming up.
+  {
+    rb::test_fixtures::TestTelemetryFixtureSource src(
+        rb::test_fixtures::FixtureProfile::EnduranceStint12Laps, 191, 3660.0f);
+    auto rec = src.GenerateRecording();
+    rec.metadata.setup.startingColdPsi = {25.0f, 25.0f, 25.0f, 25.0f};
+    rec.metadata.setup.lastHotPsi = {27.3f, 27.3f, 26.1f, 26.1f};
+    for (std::size_t i = 0; i < rec.laps.size(); ++i) {
+      auto& l = rec.laps[i];
+      l.stintIndex = 1;
+      if (i <= 2) {
+        // Early lap: LF still 0.5 psi (~3.5 kPa) colder than RF
+        l.endTirePressurePsi = {26.8f, 27.3f, 25.9f, 26.0f};
+      } else {
+        // Stabilized end-of-stint: LF and RF equalized at 27.3 psi (~188 kPa)
+        l.endTirePressurePsi = {27.3f, 27.3f, 26.1f, 26.1f};
+      }
+      l.endTireTempOmiC = {{{76.0f, 78.0f, 80.0f}, {76.0f, 78.0f, 80.0f},
+                            {72.0f, 74.0f, 76.0f}, {72.0f, 74.0f, 76.0f}}};
+    }
+    // User inspects early lap index 1 (Lap 2)
+    const auto rep = rb::DiagnoseGr86Setup(rec, nullptr, 1, rb::UnitSystem::Metric);
+    REQUIRE(rep.tires.corners[0].lastHotPsi == Catch::Approx(27.3f).margin(0.05f));
+    REQUIRE(rep.tires.corners[1].lastHotPsi == Catch::Approx(27.3f).margin(0.05f));
+    REQUIRE(std::fabs(rep.tires.corners[0].coldDeltaPsi) < 0.1f);
+  }
 }
 
 TEST_CASE("GR86 physical guardrail validator rejects illegal mechanical "

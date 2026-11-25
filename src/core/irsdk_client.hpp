@@ -69,6 +69,12 @@ private:
         CachedVar gear;
         CachedVar trackTemp;
         CachedVar airTemp;
+        CachedVar relativeHumidity;
+        CachedVar trackWetness;
+        CachedVar precipitation;
+        CachedVar windVel;
+        CachedVar windDir;
+        CachedVar skies;
         CachedVar fuelLevel;
         CachedVar fuelUsePerHour;
         CachedVar brakeAbsActive;

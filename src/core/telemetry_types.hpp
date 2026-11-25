@@ -197,6 +197,13 @@ struct TelemetrySample {
 
   float trackTempC = 0.0f;
   float airTempC = 0.0f;
+  float relativeHumidityPct = 0.0f; // 0..100%
+  float precipitationPct = 0.0f;    // 0..100%
+  float windVelMs = 0.0f;           // m/s
+  float windDirRad = 0.0f;          // rad
+  int8_t trackWetness = 0;          // iRacing irsdk_TrackWetness (0..7)
+  int8_t skies = 0;                 // 0=Clear, 1=PartlyCloudy, 2=MostlyCloudy, 3=Overcast
+  bool hasWeatherChannels = false;
   float fuelLevelLiters = 0.0f;
   float fuelUsePerHourL = 0.0f;
 
@@ -330,6 +337,16 @@ struct LapTelemetryData {
   std::array<float, 4> endTirePressurePsi{};
   std::array<std::array<float, 3>, 4> endTireTempOmiC{};
   std::array<std::array<float, 3>, 4> endTireWearPct{};
+
+  // Per-lap weather & track surface conditions (averaged/peaked across 60 Hz lap samples)
+  float avgTrackTempC = 0.0f;
+  float avgAirTempC = 0.0f;
+  float avgHumidityPct = 0.0f;
+  float maxPrecipitationPct = 0.0f;
+  float avgWindSpeedKmh = 0.0f;
+  int8_t maxTrackWetness = 0; // 0=Unknown, 1=Dry, 2=MostlyDry, 3=VeryLightlyWet, 4=LightlyWet, 5=ModeratelyWet, 6=VeryWet, 7=ExtremelyWet
+  int8_t skies = 0;
+  bool hasWeatherData = false;
 
   std::vector<float> sampleTimeSec;
   std::vector<float> lapDistMeters;

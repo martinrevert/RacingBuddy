@@ -43,6 +43,12 @@ struct IbtFieldMap {
     VarField gear;
     VarField trackTemp;
     VarField airTemp;
+    VarField relativeHumidity;
+    VarField trackWetness;
+    VarField precipitation;
+    VarField windVel;
+    VarField windDir;
+    VarField skies;
     VarField fuelLevel;
     VarField fuelUsePerHour;
     VarField brakeAbsActive;
@@ -95,6 +101,12 @@ void MatchVarHeader(const irsdk::VarHeader& vh, IbtFieldMap& map) noexcept {
     else if (name == "Gear") map.gear = field;
     else if (name == "TrackTempCrew" || name == "TrackTemp") map.trackTemp = field;
     else if (name == "AirTemp") map.airTemp = field;
+    else if (name == "RelativeHumidity") map.relativeHumidity = field;
+    else if (name == "TrackWetness") map.trackWetness = field;
+    else if (name == "Precipitation") map.precipitation = field;
+    else if (name == "WindVel") map.windVel = field;
+    else if (name == "WindDir") map.windDir = field;
+    else if (name == "Skies") map.skies = field;
     else if (name == "FuelLevel") map.fuelLevel = field;
     else if (name == "FuelUsePerHour") {
         map.fuelUsePerHour = field;
@@ -264,6 +276,12 @@ constexpr WriterVarSpec kWriterVars[] = {
     {"Gear", irsdk::VarType::Int, ""},
     {"TrackTempCrew", irsdk::VarType::Float, "C"},
     {"AirTemp", irsdk::VarType::Float, "C"},
+    {"RelativeHumidity", irsdk::VarType::Float, "%"},
+    {"TrackWetness", irsdk::VarType::Int, ""},
+    {"Precipitation", irsdk::VarType::Float, "%"},
+    {"WindVel", irsdk::VarType::Float, "m/s"},
+    {"WindDir", irsdk::VarType::Float, "rad"},
+    {"Skies", irsdk::VarType::Int, ""},
     {"FuelLevel", irsdk::VarType::Float, "l"},
     {"FuelUsePerHour", irsdk::VarType::Float, "l/h"},
     {"LFshockDefl", irsdk::VarType::Float, "m"},
@@ -441,9 +459,27 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
         float maxFuelInLap = first.fuelLevelLiters;
         float prevFuelForBurn = first.fuelLevelLiters;
         float peakSpeedKmh = 0.0f;
+        double sumTrackTemp = 0.0;
+        double sumAirTemp = 0.0;
+        double sumHumPct = 0.0;
+        double sumWindKmh = 0.0;
+        std::size_t weatherSamples = 0;
+        float maxPrecipPct = 0.0f;
+        int8_t maxWetness = 0;
+        int8_t lastSkies = 0;
 
         for (std::size_t i = startIdx; i < endExclusive; ++i) {
             const TelemetrySample& s = samples[i];
+            if (s.hasWeatherChannels || s.trackTempC > 0.5f || s.airTempC > 0.5f) {
+                sumTrackTemp += static_cast<double>(s.trackTempC);
+                sumAirTemp += static_cast<double>(s.airTempC);
+                sumHumPct += static_cast<double>(s.relativeHumidityPct);
+                sumWindKmh += static_cast<double>(s.windVelMs * kMsToKmh);
+                maxPrecipPct = std::max(maxPrecipPct, s.precipitationPct);
+                maxWetness = std::max(maxWetness, s.trackWetness);
+                lastSkies = s.skies;
+                ++weatherSamples;
+            }
             if (s.isInPitLane) {
                 if (s.lapDistPct < 0.28f) startsInPit = true;
                 if (s.lapDistPct > 0.65f) endsInPit = true;
@@ -541,6 +577,17 @@ std::vector<LapTelemetryData> SegmentSamplesIntoLaps(const std::vector<Telemetry
             lap.endTirePressurePsi[c] = (last.tirePressureKpa[c] > 1.0f) ? (last.tirePressureKpa[c] * kKpaToPsi) : 0.0f;
             lap.endTireTempOmiC[c] = last.tireTempC[c];
             lap.endTireWearPct[c] = last.tireWearPct[c];
+        }
+        if (weatherSamples > 0) {
+            const double invW = 1.0 / static_cast<double>(weatherSamples);
+            lap.avgTrackTempC = static_cast<float>(sumTrackTemp * invW);
+            lap.avgAirTempC = static_cast<float>(sumAirTemp * invW);
+            lap.avgHumidityPct = static_cast<float>(sumHumPct * invW);
+            lap.avgWindSpeedKmh = static_cast<float>(sumWindKmh * invW);
+            lap.maxPrecipitationPct = maxPrecipPct;
+            lap.maxTrackWetness = maxWetness;
+            lap.skies = lastSkies;
+            lap.hasWeatherData = true;
         }
 
         // iRacing updates LapLastLapTime ~1.2..3.5s after crossing Start/Finish while temporarily holding
@@ -758,6 +805,20 @@ Result<TelemetryRecording> ReadIbtFile(const std::filesystem::path& filePath) {
 
         s.trackTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.trackTemp, recording.metadata.track.trackTempC);
         s.airTempC = ReadFloat(frame.data(), header.bufLen, fieldMap.airTemp, recording.metadata.track.airTempC);
+        s.hasWeatherChannels = (fieldMap.trackTemp.offset >= 0 || fieldMap.airTemp.offset >= 0 ||
+                                fieldMap.relativeHumidity.offset >= 0 || fieldMap.trackWetness.offset >= 0);
+        if (fieldMap.relativeHumidity.offset >= 0) {
+            const float rawHum = ReadFloat(frame.data(), header.bufLen, fieldMap.relativeHumidity, 0.0f);
+            s.relativeHumidityPct = std::clamp((rawHum <= 1.05f) ? (rawHum * 100.0f) : rawHum, 0.0f, 100.0f);
+        }
+        if (fieldMap.precipitation.offset >= 0) {
+            const float rawPrecip = ReadFloat(frame.data(), header.bufLen, fieldMap.precipitation, 0.0f);
+            s.precipitationPct = std::clamp((rawPrecip <= 1.05f) ? (rawPrecip * 100.0f) : rawPrecip, 0.0f, 100.0f);
+        }
+        s.windVelMs = ReadFloat(frame.data(), header.bufLen, fieldMap.windVel, 0.0f);
+        s.windDirRad = ReadFloat(frame.data(), header.bufLen, fieldMap.windDir, 0.0f);
+        s.trackWetness = static_cast<int8_t>(std::clamp(ReadInt(frame.data(), header.bufLen, fieldMap.trackWetness, 0), 0, 7));
+        s.skies = static_cast<int8_t>(std::clamp(ReadInt(frame.data(), header.bufLen, fieldMap.skies, 0), 0, 3));
         s.fuelLevelLiters = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelLevel, 25.0f);
         const float rawFuelUse = ReadFloat(frame.data(), header.bufLen, fieldMap.fuelUsePerHour, 0.0f);
         const float fuelDensity = (recording.metadata.fuelKgPerLtr > 0.4f && recording.metadata.fuelKgPerLtr < 1.5f)
@@ -937,6 +998,12 @@ Result<void> WriteIbtFile(const std::filesystem::path& filePath,
         WriteField(frame.data(), varHeaders[idx++].offset, static_cast<int32_t>(s.gear));
         WriteField(frame.data(), varHeaders[idx++].offset, s.trackTempC);
         WriteField(frame.data(), varHeaders[idx++].offset, s.airTempC);
+        WriteField(frame.data(), varHeaders[idx++].offset, s.relativeHumidityPct / 100.0f);
+        WriteField(frame.data(), varHeaders[idx++].offset, static_cast<int32_t>(s.trackWetness));
+        WriteField(frame.data(), varHeaders[idx++].offset, s.precipitationPct / 100.0f);
+        WriteField(frame.data(), varHeaders[idx++].offset, s.windVelMs);
+        WriteField(frame.data(), varHeaders[idx++].offset, s.windDirRad);
+        WriteField(frame.data(), varHeaders[idx++].offset, static_cast<int32_t>(s.skies));
         WriteField(frame.data(), varHeaders[idx++].offset, s.fuelLevelLiters);
         WriteField(frame.data(), varHeaders[idx++].offset, s.fuelUsePerHourL);
 

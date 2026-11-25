@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.28)
 
-set(RACINGBUDDY_DEFAULT_VERSION "0.3.0") # x-release-please-version
+set(RACINGBUDDY_DEFAULT_VERSION "0.4.0") # x-release-please-version
 if(DEFINED RACINGBUDDY_VERSION AND NOT "${RACINGBUDDY_VERSION}" STREQUAL "")
     set(RACINGBUDDY_PROJECT_VERSION "${RACINGBUDDY_VERSION}")
 else()
